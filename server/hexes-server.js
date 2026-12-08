@@ -192,9 +192,15 @@ function compilePatterns(list) {
 
 let include = null; // null = every file the editor sends us
 let exclude = [];
-// Where Zed draws the inline square. Zed puts it at the start of the range we
-// report, so "back" reports an empty range at the end of the hex string.
+// Which range we report for each color. Zed draws its square at the start of
+// that range, or fills/outlines the range itself in background/border mode:
+//   "back"  - empty range at the end of the hex (square after it)
+//   "front" - the whole hex (square before it; whole hex filled/outlined)
+//   "hash"  - only the "#" (just the "#" filled/outlined; for background/border)
+const POSITIONS = ["back", "front", "hash"];
 let swatchPosition = "back";
+// "auto" follows the OS light/dark setting; "light"/"dark" force it.
+let appearanceSetting = "auto";
 
 function applySettings(raw) {
   if (!raw || typeof raw !== "object") return;
@@ -202,7 +208,8 @@ function applySettings(raw) {
   include = compilePatterns(s.include);
   if (include && include.length === 0) include = null;
   exclude = compilePatterns(s.exclude) ?? [];
-  swatchPosition = s.swatchPosition === "front" ? "front" : "back";
+  swatchPosition = POSITIONS.includes(s.swatchPosition) ? s.swatchPosition : "back";
+  appearanceSetting = ["light", "dark"].includes(s.appearance) ? s.appearance : "auto";
   enabledCache.clear();
 }
 
@@ -293,6 +300,70 @@ async function copyToClipboard(text) {
   return false;
 }
 
+// ---------------------------------------------------------------------------
+// Light/dark visibility for "hash" mode
+// ---------------------------------------------------------------------------
+//
+// The server isn't told Zed's theme, and Zed paints exactly the color we send.
+// In "hash" mode the color only marks the "#" (hover and copy use the real
+// value), so colors that would vanish against the editor background get
+// nudged toward white (dark themes) or black (light themes) just enough to
+// stay visible.
+
+let osAppearance = { value: "dark", checkedAt: 0 };
+
+function readOsAppearance() {
+  return new Promise((resolve) => {
+    const { execFile } = require("child_process");
+    if (process.platform === "darwin") {
+      // Prints "Dark" in dark mode; exits non-zero in light mode.
+      execFile("defaults", ["read", "-g", "AppleInterfaceStyle"], (err, out) =>
+        resolve(!err && /dark/i.test(out) ? "dark" : "light"));
+    } else if (process.platform === "linux") {
+      execFile("gsettings", ["get", "org.gnome.desktop.interface", "color-scheme"], (err, out) =>
+        resolve(err ? "dark" : /dark/i.test(out) ? "dark" : "light"));
+    } else if (process.platform === "win32") {
+      execFile("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "/v", "AppsUseLightTheme"], (err, out) =>
+        resolve(!err && /0x1\b/.test(out) ? "light" : "dark"));
+    } else resolve("dark");
+  });
+}
+
+async function currentAppearance() {
+  if (appearanceSetting !== "auto") return appearanceSetting;
+  if (Date.now() - osAppearance.checkedAt > 5000) {
+    osAppearance = { value: await readOsAppearance(), checkedAt: Date.now() };
+  }
+  return osAppearance.value;
+}
+
+// Typical editor backgrounds; most themes are close to one of these.
+const THEME_BG = { dark: { r: 24, g: 24, b: 27 }, light: { r: 250, g: 250, b: 250 } };
+const MIN_CONTRAST = 2;
+const MIN_ALPHA = 0.6;
+
+function luminance({ r, g, b }) {
+  const lin = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+function contrast(a, b) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** The color as it should be painted to stay visible on this appearance. */
+function visibleOn(appearance, rgba) {
+  const bg = THEME_BG[appearance];
+  const target = appearance === "dark" ? 255 : 0;
+  let out = { ...rgba };
+  for (let t = 0.05; t <= 1 && contrast(out, bg) < MIN_CONTRAST; t += 0.05) {
+    const mix = (c) => Math.round(c + (target - c) * t);
+    out = { r: mix(rgba.r), g: mix(rgba.g), b: mix(rgba.b), a: rgba.a };
+  }
+  return { ...out, a: Math.max(rgba.a, MIN_ALPHA) };
+}
+
 const overlaps = (a, b) => !before(a.end, b.start) && !before(b.end, a.start);
 
 /** Is `kind` allowed by the client's `context.only` filter (prefix match)? */
@@ -336,11 +407,21 @@ const requests = {
     shuttingDown = true;
     return null;
   },
-  "textDocument/documentColor": ({ textDocument }) =>
-    !isEnabled(textDocument.uri) ? [] : colorsFor(textDocument.uri).map(({ range, rgba }) => ({
-      range: swatchPosition === "back" ? { start: range.end, end: range.end } : range,
-      color: { red: rgba.r / 255, green: rgba.g / 255, blue: rgba.b / 255, alpha: rgba.a },
-    })),
+  "textDocument/documentColor": async ({ textDocument }) => {
+    if (!isEnabled(textDocument.uri)) return [];
+    const appearance = swatchPosition === "hash" ? await currentAppearance() : null;
+    return colorsFor(textDocument.uri).map(({ range, rgba }) => {
+      const { start, end } = range;
+      const c = appearance ? visibleOn(appearance, rgba) : rgba;
+      return {
+        range:
+          swatchPosition === "back" ? { start: end, end }
+          : swatchPosition === "hash" ? { start, end: { line: start.line, character: start.character + 1 } }
+          : range,
+        color: { red: c.r / 255, green: c.g / 255, blue: c.b / 255, alpha: c.a },
+      };
+    });
+  },
   "textDocument/colorPresentation": ({ textDocument, color, range }) => {
     const hex =
       "#" +
