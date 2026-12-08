@@ -21,6 +21,23 @@ function parseHex(hex) {
   return { r: n(0), g: n(2), b: n(4), a: h.length === 8 ? n(6) / 255 : 1 };
 }
 
+// Characters that end a class-like token (`hover:bg-[#fff]/50` is one token).
+const TOKEN_BREAK = /[\s"'`=<>{}(),;]/;
+
+/** Is the hex at [start, end) inside a Tailwind arbitrary value, such as
+ * `bg-[#fff]`, `[color:#fff]` or `shadow-[0_0_2px_#fff]`? That is: within one
+ * class-like token, after an unclosed "[" and before its "]". */
+function inArbitraryValue(text, start, end) {
+  let i = start - 1;
+  while (i >= 0 && !TOKEN_BREAK.test(text[i])) i--;
+  const head = text.slice(i + 1, start);
+  if (head.lastIndexOf("[") <= head.lastIndexOf("]")) return false;
+  for (let j = end; j < text.length && !TOKEN_BREAK.test(text[j]); j++) {
+    if (text[j] === "]") return true;
+  }
+  return false;
+}
+
 function findColors(text) {
   const out = [];
   const lines = text.split(/\r\n|\r|\n/);
@@ -29,13 +46,15 @@ function findColors(text) {
     let m;
     // JS string indices are UTF-16 code units, which is LSP's default encoding.
     while ((m = HEX_RE.exec(lines[line])) !== null) {
+      const end = m.index + m[0].length;
       out.push({
         hex: m[0],
         rgba: parseHex(m[0]),
         range: {
           start: { line, character: m.index },
-          end: { line, character: m.index + m[0].length },
+          end: { line, character: end },
         },
+        arbitraryValue: inArbitraryValue(lines[line], m.index, end),
       });
     }
   }
@@ -201,6 +220,9 @@ const POSITIONS = ["back", "front", "hash"];
 let swatchPosition = "back";
 // "auto" follows the OS light/dark setting; "light"/"dark" force it.
 let appearanceSetting = "auto";
+// Zed's built-in servers that already draw squares; Hexes leaves those to them.
+const DEFER_TARGETS = ["css", "tailwind"];
+let deferTo = new Set(DEFER_TARGETS);
 
 function applySettings(raw) {
   if (!raw || typeof raw !== "object") return;
@@ -210,7 +232,80 @@ function applySettings(raw) {
   exclude = compilePatterns(s.exclude) ?? [];
   swatchPosition = POSITIONS.includes(s.swatchPosition) ? s.swatchPosition : "back";
   appearanceSetting = ["light", "dark"].includes(s.appearance) ? s.appearance : "auto";
+  deferTo = new Set(Array.isArray(s.deferTo) ? s.deferTo.filter((t) => DEFER_TARGETS.includes(t)) : DEFER_TARGETS);
   enabledCache.clear();
+  tailwindCache.clear();
+}
+
+// ---------------------------------------------------------------------------
+// Leaving squares to Zed's built-in color servers
+// ---------------------------------------------------------------------------
+//
+// Zed ships two servers that already report colors, so Hexes would draw a
+// second square next to theirs:
+// - "css": Zed's CSS server (vscode-css-language-server) runs for the CSS
+//   language only and colors every color value in the file.
+// - "tailwind": Zed's Tailwind server runs in these languages by default and,
+//   in Tailwind projects, colors class names, including arbitrary values like
+//   `bg-[#ff0000]`. Plain hex values elsewhere in those files aren't colored.
+// Only the squares are left out; hover and Copy still work everywhere.
+// Language ids are fixed by `language_ids` in extension.toml.
+
+const CSS_SERVER_LANGUAGES = new Set(["css"]);
+const TAILWIND_SERVER_LANGUAGES = new Set([
+  "astro", "css", "erb", "heex", "html", "javascript", "php", "svelte", "typescript", "typescriptreact", "vue",
+]);
+const TAILWIND_CONFIGS = ["js", "cjs", "mjs", "ts", "cts", "mts"].map((e) => `tailwind.config.${e}`);
+const tailwindCache = new Map(); // directory -> boolean
+
+/** Does this directory have a Tailwind config, or a package.json depending on Tailwind? */
+function dirUsesTailwind(dir) {
+  const fs = require("fs"), path = require("path");
+  if (TAILWIND_CONFIGS.some((f) => fs.existsSync(path.join(dir, f)))) return true;
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+    const deps = { ...pkg.dependencies, ...pkg.devDependencies, ...pkg.peerDependencies };
+    return Object.keys(deps).some((d) => d === "tailwindcss" || d.startsWith("@tailwindcss/"));
+  } catch {
+    return false;
+  }
+}
+
+/** Is the file in a Tailwind project? Checks its folder and every parent, like
+ * the Tailwind server does, so monorepos work. */
+function usesTailwind(uri) {
+  if (!uri.startsWith("file:")) return false;
+  const path = require("path");
+  const checked = [];
+  let dir = path.dirname(uriPath(uri));
+  let result = false;
+  for (;;) {
+    if (tailwindCache.has(dir)) {
+      result = tailwindCache.get(dir);
+      break;
+    }
+    checked.push(dir);
+    if (dirUsesTailwind(dir)) {
+      result = true;
+      break;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  for (const d of checked) tailwindCache.set(d, result);
+  return result;
+}
+
+/** The colors Hexes should draw squares for; built-in servers handle the rest. */
+function colorsToDraw(uri) {
+  const lang = languageIds.get(uri);
+  if (deferTo.has("css") && CSS_SERVER_LANGUAGES.has(lang)) return [];
+  const colors = colorsFor(uri);
+  if (deferTo.has("tailwind") && TAILWIND_SERVER_LANGUAGES.has(lang) && colors.some((c) => c.arbitraryValue) && usesTailwind(uri)) {
+    return colors.filter((c) => !c.arbitraryValue);
+  }
+  return colors;
 }
 
 const enabledCache = new Map(); // uri -> boolean
@@ -237,6 +332,7 @@ function isEnabled(uri) {
 // ---------------------------------------------------------------------------
 
 const documents = new Map(); // uri -> text
+const languageIds = new Map(); // uri -> LSP language id from didOpen
 const colorCache = new Map(); // uri -> findColors(text)
 
 function colorsFor(uri) {
@@ -411,7 +507,7 @@ const requests = {
   "textDocument/documentColor": async ({ textDocument }) => {
     if (!isEnabled(textDocument.uri)) return [];
     const appearance = swatchPosition === "hash" ? await currentAppearance() : null;
-    return colorsFor(textDocument.uri).map(({ range, rgba }) => {
+    return colorsToDraw(textDocument.uri).map(({ range, rgba }) => {
       const { start, end } = range;
       const c = appearance ? visibleOn(appearance, rgba) : rgba;
       return {
@@ -476,13 +572,17 @@ const notifications = {
     if (settings && typeof settings === "object" && Object.keys(settings).length) applySettings(settings);
     pullConfiguration();
   },
-  "textDocument/didOpen": ({ textDocument }) => setText(textDocument.uri, textDocument.text),
+  "textDocument/didOpen": ({ textDocument }) => {
+    languageIds.set(textDocument.uri, textDocument.languageId);
+    setText(textDocument.uri, textDocument.text);
+  },
   "textDocument/didChange": ({ textDocument, contentChanges }) => {
     const last = contentChanges[contentChanges.length - 1];
     if (last && !last.range) setText(textDocument.uri, last.text);
   },
   "textDocument/didClose": ({ textDocument }) => {
     documents.delete(textDocument.uri);
+    languageIds.delete(textDocument.uri);
     colorCache.delete(textDocument.uri);
   },
   // Finish replies still being computed (async handlers) before exiting.

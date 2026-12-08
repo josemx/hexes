@@ -169,3 +169,20 @@ languages = [
   "YAML",
   "Zig",
 ]
+
+# Fixed language ids for the languages where Zed's built-in CSS and Tailwind
+# servers draw colors, so the server can leave those squares to them.
+# Same ids Zed gives the Tailwind server.
+[language_servers.hexes.language_ids]
+"Astro" = "astro"
+"CSS" = "css"
+"ERB" = "erb"
+"HEEx" = "heex"
+"HTML" = "html"
+"HTML+ERB" = "erb"
+"JavaScript" = "javascript"
+"PHP" = "php"
+"Svelte" = "svelte"
+"TSX" = "typescriptreact"
+"TypeScript" = "typescript"
+"Vue.js" = "vue"
