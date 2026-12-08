@@ -87,37 +87,132 @@ All settings go in Zed's `settings.json` (`zed: open settings`).
 
 ### Hexes settings
 
-These go under `lsp.hexes.settings`:
+Every built-in value lives in [`server/defaults.json`](server/defaults.json). The server reads it at startup and merges your `lsp.hexes.settings` over it, so **you control every value**:
+
+- **Objects merge key by key.** Set only what you want to change. `{ "hover": { "swatchWidth": 320 } }` changes the width and keeps the other `hover` keys.
+- **Anything else replaces the default**, including whole lists. `"formats": ["hex"]` means only hex, and `"builtinServers": { "tailwind": { "languages": ["HTML"] } }` means only HTML.
+- **`null` means "use the default".**
+- **Bad values never break anything.** A wrong type, an out-of-range number or an unknown key falls back to the default, and Zed shows one warning listing every problem.
+- **You can always see what's in effect.** On start and after every settings change, the server writes the merged settings to its log: search the command palette for "language server logs" and pick `hexes`.
+
+The full defaults, which are also the full list of settings:
 
 ```jsonc
-{
-  "lsp": {
-    "hexes": {
-      "settings": {
-        "swatchPosition": "back",
-        "appearance": "auto",
-        "include": [],
-        "exclude": [],
-        "deferTo": ["css", "tailwind"]
-      }
+"lsp": {
+  "hexes": {
+    "settings": {
+      "swatchPosition": "back",
+      "appearance": "auto",
+      "include": [],
+      "exclude": [],
+      "hexLengths": [3, 4, 6, 8],
+      "formats": ["hex", "rgb", "hsl"],
+      "hover": {
+        "swatch": true,
+        "swatchWidth": 240,
+        "swatchHeight": 40,
+        "copyHint": true
+      },
+      "hashMode": {
+        "adjustForTheme": true,
+        "minContrast": 2,
+        "minAlpha": 0.6,
+        "darkBackground": "#18181b",
+        "lightBackground": "#fafafa"
+      },
+      "builtinServers": {
+        "css": {
+          "enabled": true,
+          "languages": ["CSS"]
+        },
+        "tailwind": {
+          "enabled": true,
+          "languages": [
+            "Astro",
+            "CSS",
+            "ERB",
+            "HEEx",
+            "HTML",
+            "HTML+ERB",
+            "JavaScript",
+            "PHP",
+            "Svelte",
+            "TSX",
+            "TypeScript",
+            "Vue.js"
+          ],
+          "configFiles": [
+            "tailwind.config.js",
+            "tailwind.config.cjs",
+            "tailwind.config.mjs",
+            "tailwind.config.ts",
+            "tailwind.config.cts",
+            "tailwind.config.mts"
+          ],
+          "packages": ["tailwindcss", "@tailwindcss/*"]
+        }
+      },
+      "clipboardCommand": []
     }
   }
 }
 ```
 
+#### General
+
 | Setting | Values | Default | What it does |
 |---|---|---|---|
-| `swatchPosition` | `"back"`, `"front"`, `"hash"` | `"back"` | Which part of the color Zed marks. See the table below. Any other value counts as `"back"`. |
-| `appearance` | `"auto"`, `"light"`, `"dark"` | `"auto"` | The theme brightness used for hash mode's visibility adjustment. `"auto"` follows the OS light/dark setting. See [Light and dark themes](#light-and-dark-themes-hash-mode). |
-| `include` | list of patterns | none | When set, **only** files matching a pattern get colors, hover and copy. Leave it out to cover every file. |
-| `exclude` | list of patterns | `[]` | Files matching any pattern get nothing. Applied after `include`. |
-| `deferTo` | list of `"css"`, `"tailwind"` | `["css", "tailwind"]` | Leaves squares to Zed's built-in servers where they already draw one: `"css"` skips squares in CSS files, `"tailwind"` skips hex values inside Tailwind classes like `bg-[#ff0000]` in Tailwind projects. Hover and Copy still work. `[]` draws everywhere. See [Zed's built-in color servers](#zeds-built-in-color-servers). |
+| `swatchPosition` | `"back"`, `"front"`, `"hash"` | `"back"` | Which part of the color Zed marks. See [how it combines with `lsp_document_colors`](#how-swatchposition-and-lsp_document_colors-combine). |
+| `appearance` | `"auto"`, `"light"`, `"dark"` | `"auto"` | Theme brightness for hash mode's visibility adjustment. `"auto"` follows the OS light/dark setting. |
+| `include` | list of [patterns](#pattern-syntax-include-exclude) | `[]` | When not empty, **only** matching files get colors, hover and copy. `[]` covers every file. |
+| `exclude` | list of patterns | `[]` | Matching files get nothing. Applied after `include`. |
+| `hexLengths` | non-empty list of `3`, `4`, `6`, `8` | `[3, 4, 6, 8]` | Which hex lengths count as colors. `[6, 8]` ignores `#fff` and `#123`, which helps with issue numbers like `#123`. |
+| `formats` | list of `"hex"`, `"rgb"`, `"hsl"` | `["hex", "rgb", "hsl"]` | Which formats the hover shows and the ⌘. menu offers, in that order. `[]` hides them and removes the Copy actions. |
+| `clipboardCommand` | list of strings | `[]` | The command Copy runs, with the text on its stdin, such as `["xclip", "-selection", "clipboard"]`. `[]` picks `pbcopy`, `clip`, or the first of `wl-copy`, `xclip`, `xsel` that works. |
+
+#### `hover`: the popup
+
+| Setting | Values | Default | What it does |
+|---|---|---|---|
+| `hover.swatch` | `true`, `false` | `true` | Show the color bar. |
+| `hover.swatchWidth` | 8 to 2000 | `240` | Bar width in pixels. Make it wider than the text lines so it fills the popup. |
+| `hover.swatchHeight` | 4 to 400 | `40` | Bar height in pixels. |
+| `hover.copyHint` | `true`, `false` | `true` | Show the "⌘. to copy" line. |
+
+If `hover.swatch` is `false` and `formats` is `[]`, Hexes shows no popup at all.
+
+#### `hashMode`: visibility in `"hash"` position
+
+| Setting | Values | Default | What it does |
+|---|---|---|---|
+| `hashMode.adjustForTheme` | `true`, `false` | `true` | Nudge colors that would disappear against the background. `false` always draws the exact color. |
+| `hashMode.minContrast` | 1 to 21 | `2` | Contrast ratio a color must reach against the background. Higher values nudge more colors, and further. |
+| `hashMode.minAlpha` | 0 to 1 | `0.6` | Lowest opacity used for translucent colors. `0` keeps their real alpha. |
+| `hashMode.darkBackground` | color like `"#1e1e1e"` | `"#18181b"` | Background assumed on dark themes. Set your theme's real editor background for the most accurate result, for example `"#0b0e14"` for Ayu Dark. |
+| `hashMode.lightBackground` | color | `"#fafafa"` | Background assumed on light themes, for example `"#fcfcfc"` for Ayu Light. |
+
+#### `builtinServers`: leaving squares to Zed's own servers
+
+See [Zed's built-in color servers](#zeds-built-in-color-servers) for why these exist.
+
+| Setting | Values | Default | What it does |
+|---|---|---|---|
+| `builtinServers.css.enabled` | `true`, `false` | `true` | Skip Hexes' squares in the CSS server's languages. |
+| `builtinServers.css.languages` | Zed language names | `["CSS"]` | Languages where the CSS server draws colors. |
+| `builtinServers.tailwind.enabled` | `true`, `false` | `true` | Skip Hexes' squares for hex values inside Tailwind classes, in Tailwind projects. |
+| `builtinServers.tailwind.languages` | Zed language names | the 12 Zed starts Tailwind for | Languages where the Tailwind server runs. |
+| `builtinServers.tailwind.configFiles` | file names | `tailwind.config.{js,cjs,mjs,ts,cts,mts}` | A folder with one of these is a Tailwind project. |
+| `builtinServers.tailwind.packages` | package names; a trailing `*` matches a prefix | `["tailwindcss", "@tailwindcss/*"]` | A folder whose `package.json` depends on one of these is a Tailwind project. |
+
+Language names are Zed's own, exactly as shown in the status bar (`"CSS"`, `"Vue.js"`, `"HTML+ERB"`). `extension.toml` sends these names to the server as language ids.
+
+**Renamed in 0.6:** `deferTo` became `builtinServers.css.enabled` and `builtinServers.tailwind.enabled`. The old name shows a warning pointing to the new ones.
 
 ### Zed settings that affect Hexes
 
 | Setting | Values | What it does |
 |---|---|---|
-| `lsp_document_colors` | `"inlay"` (default), `"background"`, `"border"`, `"none"` | How Zed draws colors: a separate square, a fill behind the text, an outline around it, or nothing (hover and copy still work). This applies to every extension that reports colors. |
+| `lsp_document_colors` | `"inlay"` (default), `"background"`, `"border"`, `"none"` | How Zed draws colors: a separate square, a fill behind the text, an outline around it, or nothing (hover and copy still work). It's one editor-wide setting: it applies to **every** server that reports colors (Hexes, Zed's CSS and Tailwind servers, other extensions) in every language, and can't be set per language or per server. |
 | `file_types` | map of language → patterns | Assigns file types Zed doesn't recognize to a language Hexes covers. See [Choosing file types](#choosing-file-types). |
 | `languages.<Name>.language_servers` | list | `"!hexes"` turns Hexes off for that language; `"hexes"` turns it on where a language limits its servers. |
 | `hover_popover_delay` | milliseconds | How long you hover before the popup appears. |
@@ -239,30 +334,42 @@ Zed doesn't detect colors itself. It draws the colors that language servers repo
 
 **Hover and Copy always stay on.** Only the squares are skipped. The built-in servers don't offer the hover bar or the Copy actions.
 
-**Why this is built in rather than a setting you add:** Zed extensions can't set defaults for you. There's no API for an extension to write to `settings.json` or to change another server's settings when it's installed. Zed's own source says as much next to the Tailwind registration: *"This can be driven by the `language_servers` setting once we have a way for extensions to provide their own default value for that setting."* So the server decides by itself, and `deferTo` lets you turn it off.
+**Why this is built in rather than a setting you add:** Zed extensions can't set defaults for you. There's no API for an extension to write to `settings.json` or to change another server's settings when it's installed. Zed's own source says as much next to the Tailwind registration: *"This can be driven by the `language_servers` setting once we have a way for extensions to provide their own default value for that setting."* So the server decides by itself. Its rules are ordinary settings under [`builtinServers`](#builtinservers-leaving-squares-to-zeds-own-servers), so you can turn them off or change the languages, config files and packages they use.
 
 **How Hexes decides:**
-- **CSS files:** Hexes skips squares when the file's language is CSS. `extension.toml` fixes the language ids Zed sends for these languages (`language_ids`), so the server can identify them reliably.
+- **CSS files:** Hexes skips squares when the file's language is in `builtinServers.css.languages` (`["CSS"]`). `extension.toml` sends Zed's own language names as language ids (`language_ids`), so the server knows each file's language exactly.
 - **Tailwind classes:** a hex counts as inside a Tailwind class when it sits between an unclosed `[` and its `]` within one class-like word. `bg-[#ff0000]` counts; `"#ff0000"` or `colors["#ff0000"]` don't.
-- **Tailwind projects:** the file's folder, or any folder above it, has a `tailwind.config.{js,cjs,mjs,ts,cts,mts}` or a `package.json` that depends on `tailwindcss` or `@tailwindcss/*`. Checking parents too means monorepos work. Results are cached until settings change.
+- **Tailwind projects:** the file's folder, or any folder above it, has one of `builtinServers.tailwind.configFiles` or a `package.json` that depends on one of `builtinServers.tailwind.packages` (by default `tailwindcss` or `@tailwindcss/*`). Checking parents too means monorepos work. Results are cached until settings change.
 
 **Not covered** (Hexes still draws its squares):
 - **SCSS, Less, PostCSS, Sass:** these come from extensions, not Zed itself. Whether their servers report colors depends on the extension.
 - **`<style>` blocks and `style="…"` in HTML, Vue, Svelte and Astro:** the servers for those languages come from extensions and may report colors there too, giving two squares. If you see that, turn Hexes off for the language as described in [Troubleshooting](#troubleshooting).
 - **JSON with color schemas:** Zed's JSON server colors values only where a JSON schema marks them as colors. That's rare, so Hexes doesn't skip JSON.
 
-**When to change `deferTo`:**
+**Examples:**
 
 You turned off Tailwind's color decorators, so Hexes should draw squares for hex values in Tailwind classes:
 
 ```jsonc
-"lsp": { "hexes": { "settings": { "deferTo": ["css"] } } }
+"lsp": { "hexes": { "settings": { "builtinServers": { "tailwind": { "enabled": false } } } } }
 ```
 
 You turned off the CSS server, or want Hexes' squares everywhere:
 
 ```jsonc
-"lsp": { "hexes": { "settings": { "deferTo": [] } } }
+"lsp": { "hexes": { "settings": { "builtinServers": { "css": { "enabled": false }, "tailwind": { "enabled": false } } } } }
+```
+
+Your SCSS extension's server also draws colors, so leave SCSS squares to it while keeping Hexes' hover and Copy there:
+
+```jsonc
+"lsp": { "hexes": { "settings": { "builtinServers": { "css": { "languages": ["CSS", "SCSS"] } } } } }
+```
+
+Your project pulls Tailwind in through a wrapper package:
+
+```jsonc
+"lsp": { "hexes": { "settings": { "builtinServers": { "tailwind": { "packages": ["tailwindcss", "@tailwindcss/*", "@acme/ui-tailwind"] } } } } }
 ```
 
 With the CSS server drawing colors in CSS files, `swatchPosition` doesn't apply there. The CSS server marks the whole value in whatever style `lsp_document_colors` sets.
@@ -279,6 +386,8 @@ These come from how Zed draws things. An extension can't change them.
 
 ## Troubleshooting
 
+**A setting seems ignored:** look for a "Hexes settings" warning, and check the effective settings in the language server log (command palette → "language server logs" → `hexes`). Remember that lists replace the default rather than adding to it.
+
 **No squares anywhere**
 1. Check that the server is running: run `zed: open log` and search for `hexes`. Look for `starting language server process … hexes-server.js`.
 2. After clicking **Rebuild**, Zed sometimes stops the server without starting it again. Quit and reopen Zed (`⌘Q`).
@@ -291,11 +400,11 @@ These come from how Zed draws things. An extension can't change them.
 **Squares disappeared after setting `"back"` with `background`/`border`:** that combination reports an empty range. Use `"front"` or `"hash"` with those modes.
 
 **Two squares per color:** another server also reports colors.
-- In CSS files or Tailwind classes, Hexes already leaves the squares to Zed's built-in servers. If you see two, check that `deferTo` isn't set to `[]`.
-- In SCSS and Less files, the SCSS or Less extension's server may report colors too. Turn Hexes' squares off there with `"languages": { "SCSS": { "language_servers": ["!hexes", "..."] } }`. This also turns off its hover and Copy in those files.
+- In CSS files or Tailwind classes, Hexes already leaves the squares to Zed's built-in servers. If you see two, check that `builtinServers.css.enabled` and `builtinServers.tailwind.enabled` aren't `false`.
+- In SCSS and Less files, the SCSS or Less extension's server may report colors too. Add the language to `builtinServers.css.languages` (for example `["CSS", "SCSS"]`) to drop Hexes' squares there and keep its hover and Copy.
 - Elsewhere, another extension such as Color Highlight is reporting colors. Uninstall it, or turn one off per language as above.
 
-**No square on a hex in a CSS file or Tailwind class:** Hexes leaves those to Zed's built-in servers. If you've turned the CSS or Tailwind server off, or Tailwind doesn't recognize your project, set `"deferTo": []`. See [Zed's built-in color servers](#zeds-built-in-color-servers).
+**No square on a hex in a CSS file or Tailwind class:** Hexes leaves those to Zed's built-in servers. If you've turned the CSS or Tailwind server off, set `builtinServers.css.enabled` or `builtinServers.tailwind.enabled` to `false`. If Tailwind is detected in a project that doesn't use it, adjust `builtinServers.tailwind.configFiles` or `packages`. See [Zed's built-in color servers](#zeds-built-in-color-servers).
 
 **"Failed to install dev extension: compiling Rust extension":** the log says `running rustc: No such file or directory`. Rust isn't installed with rustup, or Zed was started before Rust was installed. Quit and reopen Zed.
 
@@ -305,7 +414,7 @@ These come from how Zed draws things. An extension can't change them.
 
 ```
 Zed ──(starts)──▶ extension.wasm (src/lib.rs)
-                    │  writes the embedded server script to the extension's work dir
+                    │  writes the embedded server script and defaults.json to the work dir
                     │  and returns: <Zed's node> hexes-server.js --stdio
                     ▼
                   hexes-server.js  ◀──LSP over stdio──▶  Zed
@@ -314,7 +423,8 @@ Zed ──(starts)──▶ extension.wasm (src/lib.rs)
 | Part | File | Role |
 |---|---|---|
 | Manifest | `extension.toml` | Declares the `hexes` language server and its 159 languages |
-| Extension | `src/lib.rs` | Starts the server with Zed's Node; passes `lsp.hexes.settings` as startup options and in response to settings requests |
+| Extension | `src/lib.rs` | Writes the server and its defaults to the work dir and starts the server with Zed's Node; passes `lsp.hexes.settings` as startup options and in response to settings requests |
+| Defaults | `server/defaults.json` | Every built-in value; your settings are merged over it |
 | Language server | `server/hexes-server.js` | Dependency-free Node LSP server: finds colors, answers hover, color and copy requests |
 
 Language server features used:
@@ -336,7 +446,9 @@ hexes/
 ├── extension.toml         # manifest + language list
 ├── Cargo.toml             # Rust crate (zed_extension_api)
 ├── src/lib.rs             # extension: starts the server
-└── server/hexes-server.js # language server (no dependencies)
+└── server/
+    ├── defaults.json      # every default setting
+    └── hexes-server.js    # language server (no dependencies)
 ```
 
 - **Build check:** `cargo build --release --target wasm32-wasip2`. Zed builds it itself when you install or rebuild.
