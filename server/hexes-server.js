@@ -61,6 +61,18 @@ function toHsl({ r, g, b }) {
   return { h: round(h), s: round(s * 100), l: round(l * 100) };
 }
 
+/** The text forms of a color, shared by the hover card and the copy actions. */
+function formats(rgba) {
+  const { r, g, b, a } = rgba;
+  const { h, s, l } = toHsl(rgba);
+  const alpha = a < 1 ? ` / ${round(a * 100)}%` : "";
+  return {
+    hex: `#${toHex2(r)}${toHex2(g)}${toHex2(b)}${a < 1 ? toHex2(a * 255) : ""}`,
+    rgb: `rgb(${r} ${g} ${b}${alpha})`,
+    hsl: `hsl(${h} ${s}% ${l}%${alpha})`,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Hover card
 // ---------------------------------------------------------------------------
@@ -237,6 +249,47 @@ function request(method, params) {
   return new Promise((resolve) => pending.set(id, resolve));
 }
 
+// ---------------------------------------------------------------------------
+// Copy to clipboard (run by the "Copy …" code actions)
+// ---------------------------------------------------------------------------
+
+const COPY_COMMAND = "hexes.copy";
+const COPY_KIND = "refactor.rewrite";
+
+const CLIPBOARD_TOOLS =
+  process.platform === "darwin" ? [["pbcopy"]]
+  : process.platform === "win32" ? [["clip"]]
+  : [["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]];
+
+function tryClipboardTool([cmd, ...args], text) {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      // stdout/stderr ignored: xclip/wl-copy fork a child that keeps them open.
+      child = require("child_process").spawn(cmd, args, { stdio: ["pipe", "ignore", "ignore"] });
+    } catch {
+      return resolve(false);
+    }
+    child.on("error", () => resolve(false));
+    child.on("exit", (code) => resolve(code === 0));
+    child.stdin.on("error", () => {});
+    child.stdin.end(text);
+  });
+}
+
+async function copyToClipboard(text) {
+  for (const tool of CLIPBOARD_TOOLS) if (await tryClipboardTool(tool, text)) return true;
+  return false;
+}
+
+const overlaps = (a, b) => !before(a.end, b.start) && !before(b.end, a.start);
+
+/** Is `kind` allowed by the client's `context.only` filter (prefix match)? */
+function kindAllowed(only, kind) {
+  if (!Array.isArray(only) || only.length === 0) return true;
+  return only.some((k) => k === "" || kind === k || kind.startsWith(k + "."));
+}
+
 /** The real hex range for a colorPresentation request, whose range may be the
  * empty "back" range we reported at the end of the hex. */
 function hexRangeFor(uri, range) {
@@ -262,6 +315,8 @@ const requests = {
         textDocumentSync: { openClose: true, change: 1 /* Full */ },
         colorProvider: true,
         hoverProvider: true,
+        codeActionProvider: { codeActionKinds: [COPY_KIND] },
+        executeCommandProvider: { commands: [COPY_COMMAND] },
       },
       serverInfo: { name: "hexes", version: "0.2.0" },
     };
@@ -281,6 +336,37 @@ const requests = {
       [color.red, color.green, color.blue].map((c) => toHex2(c * 255)).join("") +
       (color.alpha < 1 ? toHex2(color.alpha * 255) : "");
     return [{ label: hex, textEdit: { range: hexRangeFor(textDocument.uri, range), newText: hex } }];
+  },
+  "textDocument/codeAction": ({ textDocument, range, context }) => {
+    if (!isEnabled(textDocument.uri) || !kindAllowed(context?.only, COPY_KIND)) return [];
+    const actions = [];
+    const seen = new Set();
+    for (const c of colorsFor(textDocument.uri)) {
+      if (!overlaps(c.range, range)) continue;
+      for (const text of Object.values(formats(c.rgba))) {
+        if (seen.has(text)) continue;
+        seen.add(text);
+        actions.push({
+          title: `Copy ${text}`,
+          kind: COPY_KIND,
+          command: { title: `Copy ${text}`, command: COPY_COMMAND, arguments: [text] },
+        });
+      }
+    }
+    return actions;
+  },
+  "workspace/executeCommand": async ({ command, arguments: args }) => {
+    if (command !== COPY_COMMAND || typeof args?.[0] !== "string") return null;
+    if (!(await copyToClipboard(args[0]))) {
+      send({
+        method: "window/showMessage",
+        params: {
+          type: 1,
+          message: "Hexes: couldn't copy. No clipboard tool found (pbcopy, wl-copy, xclip, xsel or clip).",
+        },
+      });
+    }
+    return null;
   },
   "textDocument/hover": ({ textDocument, position }) => {
     if (!isEnabled(textDocument.uri)) return null;
@@ -324,10 +410,13 @@ function handle(msg) {
       send({ id: msg.id, error: { code: -32601, message: `Unhandled method ${msg.method}` } });
       return;
     }
+    const fail = (err) => send({ id: msg.id, error: { code: -32603, message: String(err?.stack ?? err) } });
     try {
-      send({ id: msg.id, result: fn(msg.params ?? {}) });
+      const result = fn(msg.params ?? {});
+      if (result instanceof Promise) result.then((r) => send({ id: msg.id, result: r }), fail);
+      else send({ id: msg.id, result });
     } catch (err) {
-      send({ id: msg.id, error: { code: -32603, message: String(err?.stack ?? err) } });
+      fail(err);
     }
   } else if (msg.method) {
     try {
