@@ -2,7 +2,7 @@ id = "hexes-lsp"
 name = "Hexes"
 version = "0.7.0"
 schema_version = 1
-authors = ["hexes authors"]
+authors = ["José Martínez <jxse.mx@gmail.com>"]
 description = "Highlights hex color strings (#rgb, #rgba, #rrggbb, #rrggbbaa) and shows a color swatch on hover."
 repository = "https://github.com/josemx/hexes"
 
