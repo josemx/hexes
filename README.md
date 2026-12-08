@@ -14,9 +14,9 @@ To install from source, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Settings go in Zed's `settings.json` (`zed: open settings`), or `.zed/settings.json` for one project.
 
-Square before the color instead of after:
+Square after the color instead of before:
 ```jsonc
-"lsp": { "hexes": { "settings": { "swatchPosition": "front" } } }
+"lsp": { "hexes": { "settings": { "swatchPosition": "back" } } }
 ```
 
 Color only the `#`:
@@ -41,7 +41,7 @@ Every option at its default. Paste only what you want to change: objects merge k
   "lsp": {
     "hexes": {
       "settings": {
-        "swatchPosition": "back",      // "back" | "front" | "hash"
+        "swatchPosition": "front",     // "front" | "back" | "hash"
         "appearance": "auto",          // "auto" | "light" | "dark"
         "include": [],                 // glob patterns; if set, only these files
         "exclude": [],                 // glob patterns; these files are skipped
@@ -94,8 +94,8 @@ Zed's own setting. It controls how Zed draws colors from every language server, 
 
 | `swatchPosition` | `"inlay"` | `"background"` | `"border"` |
 |---|---|---|---|
-| `"back"` | square after the color | nothing | nothing |
 | `"front"` | square before the color | color filled | color outlined |
+| `"back"` | square after the color | nothing | nothing |
 | `"hash"` | same as `"front"` | `#` filled | `#` outlined |
 
 > [!NOTE]
