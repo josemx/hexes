@@ -602,7 +602,7 @@ const requests = {
         codeActionProvider: { codeActionKinds: [COPY_KIND] },
         executeCommandProvider: { commands: [COPY_COMMAND] },
       },
-      serverInfo: { name: "hexes", version: "0.6.0" },
+      serverInfo: { name: "hexes", version: "0.7.0" },
     };
   },
   shutdown: () => {
