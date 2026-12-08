@@ -1,6 +1,6 @@
 id = "hexes"
 name = "Hexes"
-version = "0.2.0"
+version = "0.4.0"
 schema_version = 1
 authors = ["hexes authors"]
 description = "Highlights hex color strings (#rgb, #rgba, #rrggbb, #rrggbbaa) and shows a color swatch on hover."

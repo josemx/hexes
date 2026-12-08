@@ -400,7 +400,7 @@ const requests = {
         codeActionProvider: { codeActionKinds: [COPY_KIND] },
         executeCommandProvider: { commands: [COPY_COMMAND] },
       },
-      serverInfo: { name: "hexes", version: "0.2.0" },
+      serverInfo: { name: "hexes", version: "0.4.0" },
     };
   },
   shutdown: () => {
