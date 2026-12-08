@@ -169,6 +169,9 @@ function compilePatterns(list) {
 
 let include = null; // null = every file the editor sends us
 let exclude = [];
+// Where Zed draws the inline square. Zed puts it at the start of the range we
+// report, so "back" reports an empty range at the end of the hex string.
+let swatchPosition = "back";
 
 function applySettings(raw) {
   if (!raw || typeof raw !== "object") return;
@@ -176,6 +179,7 @@ function applySettings(raw) {
   include = compilePatterns(s.include);
   if (include && include.length === 0) include = null;
   exclude = compilePatterns(s.exclude) ?? [];
+  swatchPosition = s.swatchPosition === "front" ? "front" : "back";
   enabledCache.clear();
 }
 
@@ -233,6 +237,16 @@ function request(method, params) {
   return new Promise((resolve) => pending.set(id, resolve));
 }
 
+/** The real hex range for a colorPresentation request, whose range may be the
+ * empty "back" range we reported at the end of the hex. */
+function hexRangeFor(uri, range) {
+  const hit = colorsFor(uri).find(
+    (c) => (!before(range.start, c.range.start) && !before(c.range.end, range.end)) ||
+      (c.range.end.line === range.start.line && c.range.end.character === range.start.character),
+  );
+  return hit ? hit.range : range;
+}
+
 async function pullConfiguration() {
   if (!canPullConfig) return;
   const result = await request("workspace/configuration", { items: [{ section: "hexes" }] });
@@ -258,15 +272,15 @@ const requests = {
   },
   "textDocument/documentColor": ({ textDocument }) =>
     !isEnabled(textDocument.uri) ? [] : colorsFor(textDocument.uri).map(({ range, rgba }) => ({
-      range,
+      range: swatchPosition === "back" ? { start: range.end, end: range.end } : range,
       color: { red: rgba.r / 255, green: rgba.g / 255, blue: rgba.b / 255, alpha: rgba.a },
     })),
-  "textDocument/colorPresentation": ({ color, range }) => {
+  "textDocument/colorPresentation": ({ textDocument, color, range }) => {
     const hex =
       "#" +
       [color.red, color.green, color.blue].map((c) => toHex2(c * 255)).join("") +
       (color.alpha < 1 ? toHex2(color.alpha * 255) : "");
-    return [{ label: hex, textEdit: { range, newText: hex } }];
+    return [{ label: hex, textEdit: { range: hexRangeFor(textDocument.uri, range), newText: hex } }];
   },
   "textDocument/hover": ({ textDocument, position }) => {
     if (!isEnabled(textDocument.uri)) return null;
