@@ -77,35 +77,46 @@ function formats(rgba) {
 // Hover card
 // ---------------------------------------------------------------------------
 
+// Zed renders hover images at their own size, capped to the popup width, with
+// a 4px right margin (`mr_1`). The bar is wider than the text lines below it
+// so it sets the popup width, and starts 4px in so both sides look even.
+const SWATCH_INSET = 4;
+const SWATCH_W = 240;
+const SWATCH_H = 40;
+
 function swatchSvg({ r, g, b, a }) {
   const fill = `#${toHex2(r)}${toHex2(g)}${toHex2(b)}`;
+  const box = `x="${SWATCH_INSET + 0.5}" y="0.5" width="${SWATCH_W - 1}" height="${SWATCH_H - 1}" rx="6"`;
   const checker = a < 1
-    ? `<defs><pattern id="c" width="12" height="12" patternUnits="userSpaceOnUse">` +
-      `<rect width="12" height="12" fill="#ffffff"/>` +
-      `<rect width="6" height="6" fill="#c8c8c8"/>` +
-      `<rect x="6" y="6" width="6" height="6" fill="#c8c8c8"/></pattern></defs>` +
-      `<rect x="1" y="1" width="46" height="46" rx="6" fill="url(#c)"/>`
+    ? `<defs><pattern id="c" width="16" height="16" patternUnits="userSpaceOnUse">` +
+      `<rect width="16" height="16" fill="#ffffff"/>` +
+      `<rect width="8" height="8" fill="#c8c8c8"/>` +
+      `<rect x="8" y="8" width="8" height="8" fill="#c8c8c8"/></pattern></defs>` +
+      `<rect ${box} fill="url(#c)"/>`
     : "";
+  const total = SWATCH_INSET + SWATCH_W;
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${total}" height="${SWATCH_H}" viewBox="0 0 ${total} ${SWATCH_H}">` +
     checker +
-    `<rect x="1" y="1" width="46" height="46" rx="6" fill="${fill}" fill-opacity="${round(a, 3)}"/>` +
-    `<rect x="1" y="1" width="46" height="46" rx="6" fill="none" stroke="#808080" stroke-opacity="0.7" stroke-width="2"/>` +
+    `<rect ${box} fill="${fill}" fill-opacity="${round(a, 3)}"/>` +
+    `<rect ${box} fill="none" stroke="#808080" stroke-opacity="0.7" stroke-width="1"/>` +
     `</svg>`
   );
 }
 
+const COPY_HINT = process.platform === "darwin" ? "⌘." : "Ctrl+.";
+
 function hoverMarkdown(color) {
-  const { r, g, b, a } = color.rgba;
-  const { h, s, l } = toHsl(color.rgba);
+  const f = formats(color.rgba);
   const svg = Buffer.from(swatchSvg(color.rgba)).toString("base64");
-  const alpha = a < 1 ? ` / ${round(a * 100)}%` : "";
   return [
-    `![${color.hex}](data:image/svg+xml;base64,${svg})`,
+    `![${f.hex}](data:image/svg+xml;base64,${svg})`,
     "",
-    `\`${color.hex}\``,
+    `\`${f.hex}\`\\`,
+    `\`${f.rgb}\`\\`,
+    `\`${f.hsl}\``,
     "",
-    `\`rgb(${r} ${g} ${b}${alpha})\` · \`hsl(${h} ${s}% ${l}%${alpha})\``,
+    `*${COPY_HINT} to copy*`,
   ].join("\n");
 }
 
