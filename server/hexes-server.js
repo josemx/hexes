@@ -109,7 +109,7 @@ function formats(rgba) {
 // sides look even.
 const SWATCH_INSET = 4;
 
-function swatchSvg({ r, g, b, a }) {
+function swatchSvg({ r, g, b, a }, overlay = "") {
   const { swatchWidth: width, swatchHeight: height } = config.hover;
   const fill = `#${toHex2(r)}${toHex2(g)}${toHex2(b)}`;
   const radius = Math.min(6, height / 4);
@@ -127,24 +127,59 @@ function swatchSvg({ r, g, b, a }) {
     checker +
     `<rect ${box} fill="${fill}" fill-opacity="${round(a, 3)}"/>` +
     `<rect ${box} fill="none" stroke="#808080" stroke-opacity="0.7" stroke-width="1"/>` +
+    overlay +
     `</svg>`
   );
 }
 
-const COPY_HINT = process.platform === "darwin" ? "⌘." : "Ctrl+.";
+const IS_MAC = process.platform === "darwin";
+const COPY_HINT = IS_MAC ? "⌘." : "Ctrl+.";
+
+/** Black or white, whichever reads better on the swatch. Translucent colors
+ * are composited over the light checkerboard first. */
+function inkFor({ r, g, b, a }) {
+  const mix = (c) => c * a + 228 * (1 - a);
+  return luminance({ r: mix(r), g: mix(g), b: mix(b) }) > 0.18 ? "#000000" : "#ffffff";
+}
+
+/** A bold "⌘." drawn as shapes in the bar's bottom-right corner. It's drawn
+ * rather than written so it doesn't depend on fonts. */
+function commandGlyph(rgba) {
+  const { swatchWidth: width, swatchHeight: height } = config.hover;
+  const size = Math.min(16, height - 12);
+  const scale = size / 24; // the ⌘ path is on a 24×24 grid
+  const x = SWATCH_INSET + width - size - 16;
+  const y = height - size - 6;
+  const ink = inkFor(rgba);
+  return (
+    `<g transform="translate(${x} ${y}) scale(${round(scale, 4)})" fill="none" stroke="${ink}" ` +
+    `stroke-width="3" stroke-linecap="round" stroke-linejoin="round">` +
+    `<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/></g>` +
+    `<circle cx="${x + size + 4}" cy="${y + size - 2}" r="2" fill="${ink}"/>`
+  );
+}
 
 /** The hover card's markdown, or null when the settings leave nothing to show. */
 function hoverMarkdown(color) {
   const f = formats(color.rgba);
+  const values = config.formats.map((name) => `\`${f[name]}\``);
+  const hint = config.hover.copyHint && values.length > 0;
+  // On macOS the hint is a ⌘. in the bar, when the bar has room for it.
+  // Otherwise it's a line of text under the formats.
+  const { swatch, swatchWidth, swatchHeight } = config.hover;
+  const inBar = hint && swatch && IS_MAC && swatchHeight >= 24 && swatchWidth >= 64;
+
   const blocks = [];
-  if (config.hover.swatch) {
-    const svg = Buffer.from(swatchSvg(color.rgba)).toString("base64");
-    blocks.push(`![${f.hex}](data:image/svg+xml;base64,${svg})`);
+  if (swatch) {
+    const svg = swatchSvg(color.rgba, inBar ? commandGlyph(color.rgba) : "");
+    blocks.push(`![${f.hex}](data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")})`);
   }
-  // One format per line: a trailing "\\" is a markdown hard line break.
-  const lines = config.formats.map((name) => `\`${f[name]}\``);
-  if (lines.length) blocks.push(lines.join("\\\n"));
-  if (config.hover.copyHint && lines.length) blocks.push(`*${COPY_HINT} to copy*`);
+  if (values.length) {
+    // One value per row. Markdown tables need a header row, which Zed shades,
+    // so it's left empty and shrinks to a thin strip.
+    blocks.push(["| |", "|:--|", ...values.map((v) => `| ${v} |`)].join("\n"));
+  }
+  if (hint && !inBar) blocks.push(`**${COPY_HINT}** *to copy*`);
   return blocks.length ? blocks.join("\n\n") : null;
 }
 

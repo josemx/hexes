@@ -97,7 +97,7 @@ Every option at its default. Hexes options go under `lsp.hexes.settings`; set on
 | `hover.swatch` | `true`, `false` | `true` | Show the color bar in the hover. |
 | `hover.swatchWidth` | 8 to 2000 | `240` | Bar width in px. |
 | `hover.swatchHeight` | 4 to 400 | `40` | Bar height in px. |
-| `hover.copyHint` | `true`, `false` | `true` | Show the "⌘. to copy" line. |
+| `hover.copyHint` | `true`, `false` | `true` | Show ⌘. in the color bar. On Linux and Windows, or without a bar, it's a "Ctrl+. to copy" line instead. |
 | `hashMode.adjustForTheme` | `true`, `false` | `true` | In `"hash"` position, nudge colors that would be invisible on the background. |
 | `hashMode.minContrast` | 1 to 21 | `2` | Contrast ratio a nudged color must reach. |
 | `hashMode.minAlpha` | 0 to 1 | `0.6` | Lowest opacity for translucent colors. `0` keeps the real alpha. |
