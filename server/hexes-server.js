@@ -256,6 +256,7 @@ function send(msg) {
 }
 
 let shuttingDown = false;
+const inFlight = new Set(); // replies of async handlers not yet sent
 let canPullConfig = false;
 
 // Server -> client requests (used for workspace/configuration).
@@ -484,7 +485,8 @@ const notifications = {
     documents.delete(textDocument.uri);
     colorCache.delete(textDocument.uri);
   },
-  exit: () => process.exit(shuttingDown ? 0 : 1),
+  // Finish replies still being computed (async handlers) before exiting.
+  exit: () => Promise.allSettled(inFlight).then(() => process.exit(shuttingDown ? 0 : 1)),
 };
 
 function handle(msg) {
@@ -505,8 +507,13 @@ function handle(msg) {
     const fail = (err) => send({ id: msg.id, error: { code: -32603, message: String(err?.stack ?? err) } });
     try {
       const result = fn(msg.params ?? {});
-      if (result instanceof Promise) result.then((r) => send({ id: msg.id, result: r }), fail);
-      else send({ id: msg.id, result });
+      if (result instanceof Promise) {
+        const reply = result.then((r) => send({ id: msg.id, result: r }), fail);
+        inFlight.add(reply);
+        reply.finally(() => inFlight.delete(reply));
+      } else {
+        send({ id: msg.id, result });
+      }
     } catch (err) {
       fail(err);
     }
