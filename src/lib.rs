@@ -128,14 +128,10 @@ fn newest_downloaded_script() -> Option<String> {
         .and_then(|(_, script)| absolute(&script.to_string_lossy()).ok())
 }
 
-/// The user's `lsp.hexes` settings from settings.json.
-fn lsp_settings(id: &LanguageServerId, worktree: &zed::Worktree) -> Option<LspSettings> {
-    LspSettings::for_worktree(id.as_ref(), worktree).ok()
-}
-
-/// The user's `lsp.hexes.settings` object, or `{}`.
+/// The user's `lsp.hexes.settings` object from settings.json, or `{}`.
 fn user_settings(id: &LanguageServerId, worktree: &zed::Worktree) -> serde_json::Value {
-    lsp_settings(id, worktree)
+    LspSettings::for_worktree(id.as_ref(), worktree)
+        .ok()
         .and_then(|s| s.settings)
         .unwrap_or_else(|| serde_json::json!({}))
 }
@@ -147,40 +143,20 @@ impl zed::Extension for HexesExtension {
         }
     }
 
+    // Zed handles `lsp.hexes.binary.path` itself and never calls this when
+    // it's set, so this only has to start the downloaded server.
     fn language_server_command(
         &mut self,
         language_server_id: &LanguageServerId,
-        worktree: &zed::Worktree,
+        _worktree: &zed::Worktree,
     ) -> Result<zed::Command> {
-        // `lsp.hexes.binary.path` replaces the download: a `.js` file runs with
-        // Zed's Node (handy when working on the server), anything else runs as
-        // a command of its own.
-        let binary = lsp_settings(language_server_id, worktree).and_then(|s| s.binary);
-        let (path, arguments, env) = match binary {
-            Some(b) => (b.path, b.arguments, b.env),
-            None => (None, None, None),
-        };
-        let arguments = arguments.unwrap_or_else(|| vec!["--stdio".to_string()]);
-        let env = env.map(|env| env.into_iter().collect()).unwrap_or_default();
-
-        let script = match path {
-            Some(path) if !path.ends_with(".js") => {
-                return Ok(zed::Command {
-                    command: path,
-                    args: arguments,
-                    env,
-                })
-            }
-            Some(path) => path,
-            None => self.server_script_path(language_server_id)?,
-        };
-
-        let mut args = vec![script];
-        args.extend(arguments);
         Ok(zed::Command {
             command: zed::node_binary_path()?,
-            args,
-            env,
+            args: vec![
+                self.server_script_path(language_server_id)?,
+                "--stdio".to_string(),
+            ],
+            env: Default::default(),
         })
     }
 

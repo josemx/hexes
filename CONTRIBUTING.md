@@ -45,9 +45,16 @@ Zed decides how colors are drawn (`lsp_document_colors`). The server only report
 - **Try an extension change:** Extensions panel (`⌘⇧X`) → **Rebuild** on Hexes. If the server doesn't come back, restart Zed.
 - **Try a server change:** the extension normally runs the released server, so point it at your local copy instead. Then run `editor: restart language server` after each change.
   ```json
-  "lsp": { "hexes": { "binary": { "path": "/absolute/path/to/hexes/server/hexes-server.js" } } }
+  "lsp": {
+    "hexes": {
+      "binary": {
+        "path": "/absolute/path/to/node",
+        "arguments": ["/absolute/path/to/hexes/server/hexes-server.js", "--stdio"]
+      }
+    }
+  }
   ```
-  A path ending in `.js` runs with Zed's Node. Any other path runs as a command, with `binary.arguments` (default `["--stdio"]`).
+  Zed runs `binary.path` itself, so it has to be Node (`which node`), not the script.
 - **Run the server alone:** `node server/hexes-server.js --stdio`.
 - **Logs:** `zed: open log` for build and startup errors, and the language server logs for `hexes` for the server's own output.
 - **Adding a language:** add its name, exactly as Zed shows it in the status bar, to `languages` and `language_ids` in `extension.toml`.
