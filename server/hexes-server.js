@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Hexes language server: finds hex color strings (#rgb, #rgba, #rrggbb,
 // #rrggbbaa) and reports them to the editor as document colors (inline
-// swatches) and as hover cards with a rendered color square.
+// swatches), hover cards and copy actions.
 // No dependencies: speaks JSON-RPC over stdio directly.
+// Every default lives in defaults.json next to this file; the user's
+// `lsp.hexes.settings` is merged over it (see "Configuration" below).
 "use strict";
 
 // ---------------------------------------------------------------------------
@@ -10,9 +12,12 @@
 // ---------------------------------------------------------------------------
 
 // `#` not preceded by a word char or `&` (skips HTML entities like &#123; and
-// things like `foo#bar`), followed by 3/4/6/8 hex digits, not followed by
-// another word char.
-const HEX_RE = /(?<![\w&#])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])/g;
+// things like `foo#bar`), followed by one of the configured numbers of hex
+// digits (`hexLengths`), not followed by another word char.
+function buildHexRe(lengths) {
+  const alts = [...new Set(lengths)].sort((a, b) => b - a).map((n) => `[0-9a-fA-F]{${n}}`);
+  return new RegExp(`(?<![\\w&#])#(?:${alts.join("|")})(?![\\w-])`, "g");
+}
 
 function parseHex(hex) {
   let h = hex.slice(1);
@@ -42,10 +47,11 @@ function findColors(text) {
   const out = [];
   const lines = text.split(/\r\n|\r|\n/);
   for (let line = 0; line < lines.length; line++) {
-    HEX_RE.lastIndex = 0;
+    const hexRe = derived.hexRe;
+    hexRe.lastIndex = 0;
     let m;
     // JS string indices are UTF-16 code units, which is LSP's default encoding.
-    while ((m = HEX_RE.exec(lines[line])) !== null) {
+    while ((m = hexRe.exec(lines[line])) !== null) {
       const end = m.index + m[0].length;
       out.push({
         hex: m[0],
@@ -80,7 +86,8 @@ function toHsl({ r, g, b }) {
   return { h: round(h), s: round(s * 100), l: round(l * 100) };
 }
 
-/** The text forms of a color, shared by the hover card and the copy actions. */
+/** Every text form of a color. `config.formats` picks which ones the hover
+ * card and the copy actions show, and in what order. */
 function formats(rgba) {
   const { r, g, b, a } = rgba;
   const { h, s, l } = toHsl(rgba);
@@ -97,15 +104,16 @@ function formats(rgba) {
 // ---------------------------------------------------------------------------
 
 // Zed renders hover images at their own size, capped to the popup width, with
-// a 4px right margin (`mr_1`). The bar is wider than the text lines below it
-// so it sets the popup width, and starts 4px in so both sides look even.
+// a 4px right margin (`mr_1`). The bar (`hover.swatchWidth`) is wider than the
+// text lines below it so it sets the popup width, and starts 4px in so both
+// sides look even.
 const SWATCH_INSET = 4;
-const SWATCH_W = 240;
-const SWATCH_H = 40;
 
 function swatchSvg({ r, g, b, a }) {
+  const { swatchWidth: width, swatchHeight: height } = config.hover;
   const fill = `#${toHex2(r)}${toHex2(g)}${toHex2(b)}`;
-  const box = `x="${SWATCH_INSET + 0.5}" y="0.5" width="${SWATCH_W - 1}" height="${SWATCH_H - 1}" rx="6"`;
+  const radius = Math.min(6, height / 4);
+  const box = `x="${SWATCH_INSET + 0.5}" y="0.5" width="${width - 1}" height="${height - 1}" rx="${radius}"`;
   const checker = a < 1
     ? `<defs><pattern id="c" width="16" height="16" patternUnits="userSpaceOnUse">` +
       `<rect width="16" height="16" fill="#ffffff"/>` +
@@ -113,9 +121,9 @@ function swatchSvg({ r, g, b, a }) {
       `<rect x="8" y="8" width="8" height="8" fill="#c8c8c8"/></pattern></defs>` +
       `<rect ${box} fill="url(#c)"/>`
     : "";
-  const total = SWATCH_INSET + SWATCH_W;
+  const total = SWATCH_INSET + width;
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${total}" height="${SWATCH_H}" viewBox="0 0 ${total} ${SWATCH_H}">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${total}" height="${height}" viewBox="0 0 ${total} ${height}">` +
     checker +
     `<rect ${box} fill="${fill}" fill-opacity="${round(a, 3)}"/>` +
     `<rect ${box} fill="none" stroke="#808080" stroke-opacity="0.7" stroke-width="1"/>` +
@@ -125,32 +133,27 @@ function swatchSvg({ r, g, b, a }) {
 
 const COPY_HINT = process.platform === "darwin" ? "⌘." : "Ctrl+.";
 
+/** The hover card's markdown, or null when the settings leave nothing to show. */
 function hoverMarkdown(color) {
   const f = formats(color.rgba);
-  const svg = Buffer.from(swatchSvg(color.rgba)).toString("base64");
-  return [
-    `![${f.hex}](data:image/svg+xml;base64,${svg})`,
-    "",
-    `\`${f.hex}\`\\`,
-    `\`${f.rgb}\`\\`,
-    `\`${f.hsl}\``,
-    "",
-    `*${COPY_HINT} to copy*`,
-  ].join("\n");
+  const blocks = [];
+  if (config.hover.swatch) {
+    const svg = Buffer.from(swatchSvg(color.rgba)).toString("base64");
+    blocks.push(`![${f.hex}](data:image/svg+xml;base64,${svg})`);
+  }
+  // One format per line: a trailing "\\" is a markdown hard line break.
+  const lines = config.formats.map((name) => `\`${f[name]}\``);
+  if (lines.length) blocks.push(lines.join("\\\n"));
+  if (config.hover.copyHint && lines.length) blocks.push(`*${COPY_HINT} to copy*`);
+  return blocks.length ? blocks.join("\n\n") : null;
 }
 
 const before = (p, q) => p.line < q.line || (p.line === q.line && p.character < q.character);
 const contains = (range, pos) => !before(pos, range.start) && !before(range.end, pos);
 
 // ---------------------------------------------------------------------------
-// User settings: which files get colors
+// File patterns (`include`, `exclude`)
 // ---------------------------------------------------------------------------
-//
-// From Zed's settings.json:
-//   "lsp": { "hexes": { "settings": {
-//     "include": ["*.css", "**/themes/**"],    // optional; if set, ONLY these files
-//     "exclude": ["*.min.*", "**/node_modules/**"]
-//   } } }
 //
 // Patterns without a "/" match the file name (like .gitignore); patterns with
 // a "/" match the full path. Supports *, **, ?, [abc] and {a,b}.
@@ -209,32 +212,133 @@ function compilePatterns(list) {
   });
 }
 
-let include = null; // null = every file the editor sends us
-let exclude = [];
-// Which range we report for each color. Zed draws its square at the start of
-// that range, or fills/outlines the range itself in background/border mode:
-//   "back"  - empty range at the end of the hex (square after it)
-//   "front" - the whole hex (square before it; whole hex filled/outlined)
-//   "hash"  - only the "#" (just the "#" filled/outlined; for background/border)
-const POSITIONS = ["back", "front", "hash"];
-let swatchPosition = "back";
-// "auto" follows the OS light/dark setting; "light"/"dark" force it.
-let appearanceSetting = "auto";
-// Zed's built-in servers that already draw squares; Hexes leaves those to them.
-const DEFER_TARGETS = ["css", "tailwind"];
-let deferTo = new Set(DEFER_TARGETS);
+// ---------------------------------------------------------------------------
+// Configuration
+// ---------------------------------------------------------------------------
+//
+// defaults.json (next to this file) holds every default. The user's
+// `lsp.hexes.settings` is merged over it:
+// - objects merge key by key, so you only set what you want to change;
+// - any other value you set (string, number, boolean or a whole list)
+//   replaces the default; `null` means "use the default";
+// - an invalid value or unknown key falls back to the default, and Zed shows
+//   a warning naming it.
+// The effective settings are written to the language server log.
 
-function applySettings(raw) {
-  if (!raw || typeof raw !== "object") return;
-  const s = raw.hexes && typeof raw.hexes === "object" ? raw.hexes : raw;
-  include = compilePatterns(s.include);
-  if (include && include.length === 0) include = null;
-  exclude = compilePatterns(s.exclude) ?? [];
-  swatchPosition = POSITIONS.includes(s.swatchPosition) ? s.swatchPosition : "back";
-  appearanceSetting = ["light", "dark"].includes(s.appearance) ? s.appearance : "auto";
-  deferTo = new Set(Array.isArray(s.deferTo) ? s.deferTo.filter((t) => DEFER_TARGETS.includes(t)) : DEFER_TARGETS);
+const DEFAULTS = JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "defaults.json"), "utf8"));
+
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
+
+const oneOf = (...values) => (v) => (values.includes(v) ? null : `expected one of ${values.map((x) => JSON.stringify(x)).join(", ")}`);
+const bool = (v) => (typeof v === "boolean" ? null : "expected true or false");
+const number = (min, max) => (v) =>
+  typeof v === "number" && v >= min && v <= max ? null : `expected a number from ${min} to ${max}`;
+const stringList = (v) =>
+  Array.isArray(v) && v.every((x) => typeof x === "string") ? null : "expected a list of strings";
+const subsetOf = (allowed, { nonEmpty = false } = {}) => (v) =>
+  Array.isArray(v) && v.every((x) => allowed.includes(x)) && (!nonEmpty || v.length > 0)
+    ? null
+    : `expected a ${nonEmpty ? "non-empty " : ""}list of ${allowed.map((x) => JSON.stringify(x)).join(", ")}`;
+const hexColor = (v) => (typeof v === "string" && HEX_COLOR.test(v) ? null : 'expected a color like "#1e1e1e"');
+
+// One validator per setting, by dotted path. Every key in defaults.json has one.
+const VALIDATORS = {
+  swatchPosition: oneOf("back", "front", "hash"),
+  appearance: oneOf("auto", "light", "dark"),
+  include: stringList,
+  exclude: stringList,
+  hexLengths: subsetOf([3, 4, 6, 8], { nonEmpty: true }),
+  formats: subsetOf(["hex", "rgb", "hsl"]),
+  "hover.swatch": bool,
+  "hover.swatchWidth": number(8, 2000),
+  "hover.swatchHeight": number(4, 400),
+  "hover.copyHint": bool,
+  "hashMode.adjustForTheme": bool,
+  "hashMode.minContrast": number(1, 21),
+  "hashMode.minAlpha": number(0, 1),
+  "hashMode.darkBackground": hexColor,
+  "hashMode.lightBackground": hexColor,
+  "builtinServers.css.enabled": bool,
+  "builtinServers.css.languages": stringList,
+  "builtinServers.tailwind.enabled": bool,
+  "builtinServers.tailwind.languages": stringList,
+  "builtinServers.tailwind.configFiles": stringList,
+  "builtinServers.tailwind.packages": stringList,
+  clipboardCommand: stringList,
+};
+
+// Settings from earlier versions, with what replaced them.
+const RENAMED = {
+  deferTo: "deferTo was replaced by builtinServers.css.enabled and builtinServers.tailwind.enabled",
+};
+
+/** Merge `user` over `defaults`, validating every value; problems go to `warnings`. */
+function mergeSettings(defaults, user, prefix, warnings) {
+  const out = {};
+  for (const [key, def] of Object.entries(defaults)) {
+    const path = prefix + key;
+    const value = user[key];
+    if (isObject(def)) {
+      if (value != null && !isObject(value)) warnings.push(`${path}: expected an object; using the defaults`);
+      out[key] = mergeSettings(def, isObject(value) ? value : {}, path + ".", warnings);
+    } else if (value == null) {
+      out[key] = def;
+    } else {
+      const problem = VALIDATORS[path](value);
+      if (problem) warnings.push(`${path}: ${problem}; using the default ${JSON.stringify(def)}`);
+      out[key] = problem ? def : value;
+    }
+  }
+  for (const key of Object.keys(user)) {
+    if (!(key in defaults)) warnings.push(RENAMED[prefix + key] ?? `${prefix + key}: unknown setting, ignored`);
+  }
+  return out;
+}
+
+let config; // DEFAULTS with the user's settings merged over it
+let derived; // values computed from `config`
+
+/** Is a package name matched by a `packages` entry (exact, or "prefix*")? */
+const packageMatcher = (pattern) =>
+  pattern.endsWith("*") ? (name) => name.startsWith(pattern.slice(0, -1)) : (name) => name === pattern;
+
+function setConfig(next) {
+  config = next;
+  const tw = config.builtinServers.tailwind;
+  derived = {
+    include: config.include.length ? compilePatterns(config.include) : null, // null = every file
+    exclude: compilePatterns(config.exclude),
+    hexRe: buildHexRe(config.hexLengths),
+    cssLanguages: new Set(config.builtinServers.css.languages),
+    tailwindLanguages: new Set(tw.languages),
+    tailwindPackages: tw.packages.map(packageMatcher),
+    background: { dark: parseHex(config.hashMode.darkBackground), light: parseHex(config.hashMode.lightBackground) },
+  };
   enabledCache.clear();
   tailwindCache.clear();
+  colorCache.clear(); // hexLengths may have changed what counts as a color
+}
+
+let lastWarnings = "";
+let lastLogged = "";
+
+function applySettings(raw) {
+  if (!isObject(raw)) return;
+  const user = isObject(raw.hexes) ? raw.hexes : raw;
+  const warnings = [];
+  setConfig(mergeSettings(DEFAULTS, user, "", warnings));
+
+  const warningText = warnings.join("\n");
+  if (warningText && warningText !== lastWarnings) {
+    send({ method: "window/showMessage", params: { type: 2, message: `Hexes settings:\n${warningText}` } });
+  }
+  lastWarnings = warningText;
+  const effective = JSON.stringify(config, null, 2);
+  if (effective !== lastLogged) {
+    send({ method: "window/logMessage", params: { type: 3, message: `Hexes effective settings:\n${effective}` } });
+  }
+  lastLogged = effective;
 }
 
 // ---------------------------------------------------------------------------
@@ -243,29 +347,26 @@ function applySettings(raw) {
 //
 // Zed ships two servers that already report colors, so Hexes would draw a
 // second square next to theirs:
-// - "css": Zed's CSS server (vscode-css-language-server) runs for the CSS
-//   language only and colors every color value in the file.
-// - "tailwind": Zed's Tailwind server runs in these languages by default and,
-//   in Tailwind projects, colors class names, including arbitrary values like
-//   `bg-[#ff0000]`. Plain hex values elsewhere in those files aren't colored.
+// - builtinServers.css: Zed's CSS server (vscode-css-language-server) runs for
+//   the CSS language only and colors every color value in the file.
+// - builtinServers.tailwind: Zed's Tailwind server runs in its languages by
+//   default and, in Tailwind projects, colors class names, including arbitrary
+//   values like `bg-[#ff0000]`. Plain hex values elsewhere aren't colored.
 // Only the squares are left out; hover and Copy still work everywhere.
-// Language ids are fixed by `language_ids` in extension.toml.
+// extension.toml's `language_ids` sends Zed's own language names as ids, so
+// the `languages` lists use the names shown in Zed's status bar.
 
-const CSS_SERVER_LANGUAGES = new Set(["css"]);
-const TAILWIND_SERVER_LANGUAGES = new Set([
-  "astro", "css", "erb", "heex", "html", "javascript", "php", "svelte", "typescript", "typescriptreact", "vue",
-]);
-const TAILWIND_CONFIGS = ["js", "cjs", "mjs", "ts", "cts", "mts"].map((e) => `tailwind.config.${e}`);
 const tailwindCache = new Map(); // directory -> boolean
 
-/** Does this directory have a Tailwind config, or a package.json depending on Tailwind? */
+/** Does this directory have a Tailwind config file, or a package.json that
+ * depends on a Tailwind package (`builtinServers.tailwind.configFiles`/`packages`)? */
 function dirUsesTailwind(dir) {
   const fs = require("fs"), path = require("path");
-  if (TAILWIND_CONFIGS.some((f) => fs.existsSync(path.join(dir, f)))) return true;
+  if (config.builtinServers.tailwind.configFiles.some((f) => fs.existsSync(path.join(dir, f)))) return true;
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
     const deps = { ...pkg.dependencies, ...pkg.devDependencies, ...pkg.peerDependencies };
-    return Object.keys(deps).some((d) => d === "tailwindcss" || d.startsWith("@tailwindcss/"));
+    return Object.keys(deps).some((d) => derived.tailwindPackages.some((matches) => matches(d)));
   } catch {
     return false;
   }
@@ -300,9 +401,10 @@ function usesTailwind(uri) {
 /** The colors Hexes should draw squares for; built-in servers handle the rest. */
 function colorsToDraw(uri) {
   const lang = languageIds.get(uri);
-  if (deferTo.has("css") && CSS_SERVER_LANGUAGES.has(lang)) return [];
+  const { css, tailwind } = config.builtinServers;
+  if (css.enabled && derived.cssLanguages.has(lang)) return [];
   const colors = colorsFor(uri);
-  if (deferTo.has("tailwind") && TAILWIND_SERVER_LANGUAGES.has(lang) && colors.some((c) => c.arbitraryValue) && usesTailwind(uri)) {
+  if (tailwind.enabled && derived.tailwindLanguages.has(lang) && colors.some((c) => c.arbitraryValue) && usesTailwind(uri)) {
     return colors.filter((c) => !c.arbitraryValue);
   }
   return colors;
@@ -321,6 +423,7 @@ function uriPath(uri) {
 function isEnabled(uri) {
   if (!enabledCache.has(uri)) {
     const path = uriPath(uri);
+    const { include, exclude } = derived;
     const ok = (!include || include.some((m) => m(path))) && !exclude.some((m) => m(path));
     enabledCache.set(uri, ok);
   }
@@ -334,6 +437,8 @@ function isEnabled(uri) {
 const documents = new Map(); // uri -> text
 const languageIds = new Map(); // uri -> LSP language id from didOpen
 const colorCache = new Map(); // uri -> findColors(text)
+
+setConfig(mergeSettings(DEFAULTS, {}, "", [])); // defaults until the editor sends settings
 
 function colorsFor(uri) {
   if (!colorCache.has(uri)) colorCache.set(uri, findColors(documents.get(uri) ?? ""));
@@ -371,6 +476,7 @@ function request(method, params) {
 const COPY_COMMAND = "hexes.copy";
 const COPY_KIND = "refactor.rewrite";
 
+// Used when `clipboardCommand` is empty; tried in order.
 const CLIPBOARD_TOOLS =
   process.platform === "darwin" ? [["pbcopy"]]
   : process.platform === "win32" ? [["clip"]]
@@ -393,7 +499,8 @@ function tryClipboardTool([cmd, ...args], text) {
 }
 
 async function copyToClipboard(text) {
-  for (const tool of CLIPBOARD_TOOLS) if (await tryClipboardTool(tool, text)) return true;
+  const tools = config.clipboardCommand.length ? [config.clipboardCommand] : CLIPBOARD_TOOLS;
+  for (const tool of tools) if (await tryClipboardTool(tool, text)) return true;
   return false;
 }
 
@@ -427,17 +534,13 @@ function readOsAppearance() {
 }
 
 async function currentAppearance() {
-  if (appearanceSetting !== "auto") return appearanceSetting;
+  if (config.appearance !== "auto") return config.appearance;
   if (Date.now() - osAppearance.checkedAt > 5000) {
     osAppearance = { value: await readOsAppearance(), checkedAt: Date.now() };
   }
   return osAppearance.value;
 }
 
-// Typical editor backgrounds; most themes are close to one of these.
-const THEME_BG = { dark: { r: 24, g: 24, b: 27 }, light: { r: 250, g: 250, b: 250 } };
-const MIN_CONTRAST = 2;
-const MIN_ALPHA = 0.6;
 
 function luminance({ r, g, b }) {
   const lin = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
@@ -449,16 +552,18 @@ function contrast(a, b) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-/** The color as it should be painted to stay visible on this appearance. */
+/** The color as it should be painted to stay visible on this appearance's
+ * background (`hashMode.darkBackground`/`lightBackground`). */
 function visibleOn(appearance, rgba) {
-  const bg = THEME_BG[appearance];
+  const { minContrast, minAlpha } = config.hashMode;
+  const bg = derived.background[appearance];
   const target = appearance === "dark" ? 255 : 0;
   let out = { ...rgba };
-  for (let t = 0.05; t <= 1 && contrast(out, bg) < MIN_CONTRAST; t += 0.05) {
+  for (let t = 0.05; t <= 1 && contrast(out, bg) < minContrast; t += 0.05) {
     const mix = (c) => Math.round(c + (target - c) * t);
     out = { r: mix(rgba.r), g: mix(rgba.g), b: mix(rgba.b), a: rgba.a };
   }
-  return { ...out, a: Math.max(rgba.a, MIN_ALPHA) };
+  return { ...out, a: Math.max(rgba.a, minAlpha) };
 }
 
 const overlaps = (a, b) => !before(a.end, b.start) && !before(b.end, a.start);
@@ -488,7 +593,7 @@ async function pullConfiguration() {
 const requests = {
   initialize: (params) => {
     canPullConfig = !!params.capabilities?.workspace?.configuration;
-    applySettings(params.initializationOptions);
+    applySettings(params.initializationOptions ?? {}); // also logs the effective settings
     return {
       capabilities: {
         textDocumentSync: { openClose: true, change: 1 /* Full */ },
@@ -506,14 +611,15 @@ const requests = {
   },
   "textDocument/documentColor": async ({ textDocument }) => {
     if (!isEnabled(textDocument.uri)) return [];
-    const appearance = swatchPosition === "hash" ? await currentAppearance() : null;
+    const position = config.swatchPosition;
+    const appearance = position === "hash" && config.hashMode.adjustForTheme ? await currentAppearance() : null;
     return colorsToDraw(textDocument.uri).map(({ range, rgba }) => {
       const { start, end } = range;
       const c = appearance ? visibleOn(appearance, rgba) : rgba;
       return {
         range:
-          swatchPosition === "back" ? { start: end, end }
-          : swatchPosition === "hash" ? { start, end: { line: start.line, character: start.character + 1 } }
+          position === "back" ? { start: end, end }
+          : position === "hash" ? { start, end: { line: start.line, character: start.character + 1 } }
           : range,
         color: { red: c.r / 255, green: c.g / 255, blue: c.b / 255, alpha: c.a },
       };
@@ -532,7 +638,8 @@ const requests = {
     const seen = new Set();
     for (const c of colorsFor(textDocument.uri)) {
       if (!overlaps(c.range, range)) continue;
-      for (const text of Object.values(formats(c.rgba))) {
+      const f = formats(c.rgba);
+      for (const text of config.formats.map((name) => f[name])) {
         if (seen.has(text)) continue;
         seen.add(text);
         actions.push({
@@ -551,7 +658,9 @@ const requests = {
         method: "window/showMessage",
         params: {
           type: 1,
-          message: "Hexes: couldn't copy. No clipboard tool found (pbcopy, wl-copy, xclip, xsel or clip).",
+          message: config.clipboardCommand.length
+            ? `Hexes: couldn't copy with clipboardCommand ${JSON.stringify(config.clipboardCommand)}.`
+            : "Hexes: couldn't copy. No clipboard tool found (pbcopy, wl-copy, xclip, xsel or clip).",
         },
       });
     }
@@ -560,8 +669,8 @@ const requests = {
   "textDocument/hover": ({ textDocument, position }) => {
     if (!isEnabled(textDocument.uri)) return null;
     const hit = colorsFor(textDocument.uri).find((c) => contains(c.range, position));
-    if (!hit) return null;
-    return { contents: { kind: "markdown", value: hoverMarkdown(hit) }, range: hit.range };
+    const value = hit && hoverMarkdown(hit);
+    return value ? { contents: { kind: "markdown", value }, range: hit.range } : null;
   },
 };
 

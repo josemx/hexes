@@ -4,18 +4,25 @@ use zed_extension_api::{
 };
 
 /// The language server is a dependency-free Node script embedded in the
-/// extension. On start it is written to the extension's work directory and
-/// run with the Node binary that ships with Zed.
-const SERVER_SOURCE: &str = include_str!("../server/hexes-server.js");
-const SERVER_FILE: &str = "hexes-server.js";
+/// extension, along with its defaults. On start both are written to the
+/// extension's work directory and the script is run with the Node binary that
+/// ships with Zed. The server reads `defaults.json` from its own folder and
+/// merges the user's `lsp.hexes.settings` over it.
+const SERVER_FILES: [(&str, &str); 2] = [
+    ("hexes-server.js", include_str!("../server/hexes-server.js")),
+    ("defaults.json", include_str!("../server/defaults.json")),
+];
+const SERVER_FILE: &str = SERVER_FILES[0].0;
 
 struct HexesExtension;
 
 impl HexesExtension {
     fn server_script_path(&self) -> Result<String> {
-        // Always rewrite so an updated extension never runs a stale server.
-        fs::write(SERVER_FILE, SERVER_SOURCE)
-            .map_err(|err| format!("hexes: failed to write {SERVER_FILE}: {err}"))?;
+        // Always rewrite so an updated extension never runs stale files.
+        for (name, contents) in SERVER_FILES {
+            fs::write(name, contents)
+                .map_err(|err| format!("hexes: failed to write {name}: {err}"))?;
+        }
         let dir = env::current_dir()
             .map_err(|err| format!("hexes: failed to resolve work directory: {err}"))?;
         Ok(dir.join(SERVER_FILE).to_string_lossy().to_string())

@@ -1,0 +1,54 @@
+{
+  "swatchPosition": "back",
+  "appearance": "auto",
+  "include": [],
+  "exclude": [],
+  "hexLengths": [3, 4, 6, 8],
+  "formats": ["hex", "rgb", "hsl"],
+  "hover": {
+    "swatch": true,
+    "swatchWidth": 240,
+    "swatchHeight": 40,
+    "copyHint": true
+  },
+  "hashMode": {
+    "adjustForTheme": true,
+    "minContrast": 2,
+    "minAlpha": 0.6,
+    "darkBackground": "#18181b",
+    "lightBackground": "#fafafa"
+  },
+  "builtinServers": {
+    "css": {
+      "enabled": true,
+      "languages": ["CSS"]
+    },
+    "tailwind": {
+      "enabled": true,
+      "languages": [
+        "Astro",
+        "CSS",
+        "ERB",
+        "HEEx",
+        "HTML",
+        "HTML+ERB",
+        "JavaScript",
+        "PHP",
+        "Svelte",
+        "TSX",
+        "TypeScript",
+        "Vue.js"
+      ],
+      "configFiles": [
+        "tailwind.config.js",
+        "tailwind.config.cjs",
+        "tailwind.config.mjs",
+        "tailwind.config.ts",
+        "tailwind.config.cts",
+        "tailwind.config.mts"
+      ],
+      "packages": ["tailwindcss", "@tailwindcss/*"]
+    }
+  },
+  "clipboardCommand": []
+}
