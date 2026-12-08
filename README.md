@@ -149,7 +149,7 @@ To turn Hexes off for a language:
 
 ## Troubleshooting
 
-- **Nothing shows:** quit and reopen Zed. Check `include` isn't limiting files, and that the file's language (bottom-right of the status bar) is in `extension.toml`.
+- **Nothing shows:** Hexes downloads its server from [GitHub Releases](https://github.com/josemx/hexes/releases) the first time it starts, so it needs internet access once. Quit and reopen Zed. Check `include` isn't limiting files, and that the file's language (bottom-right of the status bar) is in `extension.toml`.
 - **`"hash"` looks like `"front"`:** set `lsp_document_colors` to `"border"` or `"background"`.
 - **Two squares per color:** another extension, such as Color Highlight, also reports colors.
 - **A setting seems ignored:** open the language server logs for `hexes`. They show the settings in effect.
