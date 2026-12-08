@@ -13,6 +13,9 @@ A [Zed](https://zed.dev) extension that marks hex color strings in your code, sh
 - [Install](#install)
 - [Quick start](#quick-start)
 - [All options](#all-options)
+  - [Complete config (copy and paste)](#complete-config-copy-and-paste)
+  - [`lsp_document_colors`: how Zed draws colors](#lsp_document_colors-how-zed-draws-colors)
+  - [Hexes settings](#hexes-settings)
 - [Copying colors](#copying-colors)
 - [The hover popup](#the-hover-popup)
 - [Light and dark themes (hash mode)](#light-and-dark-themes-hash-mode)
@@ -85,6 +88,117 @@ All settings go in Zed's `settings.json` (`zed: open settings`).
 
 ## All options
 
+### Complete config (copy and paste)
+
+Every setting at its default, with the values it accepts. Paste it into `settings.json` (`zed: open settings`, or `.zed/settings.json` for one project) and change what you need. Settings you leave out keep their defaults, so you can also paste just the parts you change.
+
+```jsonc
+{
+  // How Zed draws every color that any language server reports: Hexes, Zed's
+  // CSS and Tailwind servers, and other extensions. Editor-wide: it can't be
+  // set per language or per server. See "lsp_document_colors" below.
+  //   "inlay"      a small square next to the color (default)
+  //   "background" the color filled in behind the text
+  //   "border"     an outline in the color around the text
+  //   "none"       nothing drawn (Hexes' hover and Copy still work)
+  "lsp_document_colors": "inlay",
+
+  "lsp": {
+    "hexes": {
+      "settings": {
+        // Which part of each color Zed marks:
+        //   "back"   square after the color ("inlay" mode only)
+        //   "front"  square before the color; whole color filled/outlined
+        //   "hash"   only the "#" filled/outlined ("background"/"border" modes)
+        "swatchPosition": "back",
+
+        // Light/dark for hash mode's visibility adjustment:
+        //   "auto" (follow the OS setting) | "light" | "dark"
+        "appearance": "auto",
+
+        // File patterns: *, **, ?, [abc], [!abc], {a,b}; ~/ for home.
+        // No "/" matches the file name, with "/" the path.
+        // include: when not empty, ONLY matching files get colors.
+        // exclude: matching files get nothing, e.g. ["*.min.*", "**/node_modules/**"].
+        "include": [],
+        "exclude": [],
+
+        // Hex lengths that count as colors: any non-empty subset of 3, 4, 6, 8.
+        // [6, 8] ignores short ones such as #fff and issue numbers like #123.
+        "hexLengths": [3, 4, 6, 8],
+
+        // Formats in the hover and in the ⌘. Copy actions, in this order:
+        // any subset of "hex", "rgb", "hsl". [] hides them and removes Copy.
+        "formats": ["hex", "rgb", "hsl"],
+
+        // The hover popup.
+        "hover": {
+          "swatch": true,      // show the color bar: true | false
+          "swatchWidth": 240,  // bar width in px: 8 to 2000
+          "swatchHeight": 40,  // bar height in px: 4 to 400
+          "copyHint": true     // show the "⌘. to copy" line: true | false
+        },
+
+        // Visibility in "hash" position: colors that would disappear against the
+        // editor background are nudged toward white (dark) or black (light).
+        "hashMode": {
+          "adjustForTheme": true,       // true | false (false = exact colors)
+          "minContrast": 2,             // contrast ratio to reach: 1 to 21
+          "minAlpha": 0.6,              // lowest opacity drawn: 0 to 1 (0 = real alpha)
+          "darkBackground": "#18181b",  // your dark theme's background: "#rgb" | "#rrggbb"
+          "lightBackground": "#fafafa"  // your light theme's background: "#rgb" | "#rrggbb"
+        },
+
+        // Leave squares to Zed's own color servers (hover and Copy stay on).
+        // Languages use Zed's names, exactly as shown in the status bar.
+        "builtinServers": {
+          "css": {
+            "enabled": true,       // true | false
+            "languages": ["CSS"]   // where the CSS server colors every color
+          },
+          "tailwind": {
+            "enabled": true,       // true | false
+            // Where the Tailwind server runs:
+            "languages": [
+              "Astro", "CSS", "ERB", "HEEx", "HTML", "HTML+ERB",
+              "JavaScript", "PHP", "Svelte", "TSX", "TypeScript", "Vue.js"
+            ],
+            // A folder (or any parent) with one of these is a Tailwind project:
+            "configFiles": [
+              "tailwind.config.js", "tailwind.config.cjs", "tailwind.config.mjs",
+              "tailwind.config.ts", "tailwind.config.cts", "tailwind.config.mts"
+            ],
+            // ...or a package.json depending on one of these (trailing * = prefix):
+            "packages": ["tailwindcss", "@tailwindcss/*"]
+          }
+        },
+
+        // Command that Copy pipes the text into, e.g. ["xclip", "-selection", "clipboard"].
+        // [] = automatic: pbcopy (macOS), clip (Windows), wl-copy/xclip/xsel (Linux).
+        "clipboardCommand": []
+      }
+    }
+  }
+}
+```
+
+### `lsp_document_colors`: how Zed draws colors
+
+This is **Zed's** setting, not Hexes'. Zed doesn't find colors itself. Language servers report "this range of text is this color" (the LSP `textDocument/documentColor` request), and `lsp_document_colors` decides how Zed draws every one of them.
+
+- **Editor-wide.** It applies to every server that reports colors (Hexes, Zed's CSS and Tailwind servers, Color Highlight and others) in every language. It can't be set per language or per server.
+- **Hexes can't change the drawing.** It only chooses *which range* it reports, which is what [`swatchPosition`](#how-swatchposition-and-lsp_document_colors-combine) does.
+- **Changes apply when you save** `settings.json`.
+
+| Value | What Zed draws for `color: #ff0000;` |
+|---|---|
+| `"inlay"` (default) | A small square in the color, inserted into the line at the start of the reported range: `color: ■#ff0000;` with `"front"`, `color: #ff0000■;` with `"back"`. It takes up space, so the text after it shifts. |
+| `"background"` | The reported range filled with the color, with the text drawn on top in the theme's color. |
+| `"border"` | An outline in the color around the reported range. The text is unchanged. |
+| `"none"` | Nothing. Hover popups and Copy actions from Hexes still work. |
+
+The text itself always keeps the theme's color: no mode can recolor characters. For the most minimal look, combine `"border"` or `"background"` with `"swatchPosition": "hash"`, which marks only the `#`.
+
 ### Hexes settings
 
 Every built-in value lives in [`server/defaults.json`](server/defaults.json). The server reads it at startup and merges your `lsp.hexes.settings` over it, so **you control every value**:
@@ -95,68 +209,7 @@ Every built-in value lives in [`server/defaults.json`](server/defaults.json). Th
 - **Bad values never break anything.** A wrong type, an out-of-range number or an unknown key falls back to the default, and Zed shows one warning listing every problem.
 - **You can always see what's in effect.** On start and after every settings change, the server writes the merged settings to its log: search the command palette for "language server logs" and pick `hexes`.
 
-The full defaults, which are also the full list of settings:
-
-```jsonc
-"lsp": {
-  "hexes": {
-    "settings": {
-      "swatchPosition": "back",
-      "appearance": "auto",
-      "include": [],
-      "exclude": [],
-      "hexLengths": [3, 4, 6, 8],
-      "formats": ["hex", "rgb", "hsl"],
-      "hover": {
-        "swatch": true,
-        "swatchWidth": 240,
-        "swatchHeight": 40,
-        "copyHint": true
-      },
-      "hashMode": {
-        "adjustForTheme": true,
-        "minContrast": 2,
-        "minAlpha": 0.6,
-        "darkBackground": "#18181b",
-        "lightBackground": "#fafafa"
-      },
-      "builtinServers": {
-        "css": {
-          "enabled": true,
-          "languages": ["CSS"]
-        },
-        "tailwind": {
-          "enabled": true,
-          "languages": [
-            "Astro",
-            "CSS",
-            "ERB",
-            "HEEx",
-            "HTML",
-            "HTML+ERB",
-            "JavaScript",
-            "PHP",
-            "Svelte",
-            "TSX",
-            "TypeScript",
-            "Vue.js"
-          ],
-          "configFiles": [
-            "tailwind.config.js",
-            "tailwind.config.cjs",
-            "tailwind.config.mjs",
-            "tailwind.config.ts",
-            "tailwind.config.cts",
-            "tailwind.config.mts"
-          ],
-          "packages": ["tailwindcss", "@tailwindcss/*"]
-        }
-      },
-      "clipboardCommand": []
-    }
-  }
-}
-```
+The [complete config](#complete-config-copy-and-paste) above shows every setting at its default with the values it accepts. The tables below explain each one in more detail.
 
 #### General
 
@@ -212,7 +265,7 @@ Language names are Zed's own, exactly as shown in the status bar (`"CSS"`, `"Vue
 
 | Setting | Values | What it does |
 |---|---|---|
-| `lsp_document_colors` | `"inlay"` (default), `"background"`, `"border"`, `"none"` | How Zed draws colors: a separate square, a fill behind the text, an outline around it, or nothing (hover and copy still work). It's one editor-wide setting: it applies to **every** server that reports colors (Hexes, Zed's CSS and Tailwind servers, other extensions) in every language, and can't be set per language or per server. |
+| `lsp_document_colors` | `"inlay"` (default), `"background"`, `"border"`, `"none"` | How Zed draws colors: a separate square, a fill behind the text, an outline around it, or nothing (hover and copy still work). It's one editor-wide setting: it applies to **every** server that reports colors (Hexes, Zed's CSS and Tailwind servers, other extensions) in every language, and can't be set per language or per server. See [`lsp_document_colors`](#lsp_document_colors-how-zed-draws-colors). |
 | `file_types` | map of language → patterns | Assigns file types Zed doesn't recognize to a language Hexes covers. See [Choosing file types](#choosing-file-types). |
 | `languages.<Name>.language_servers` | list | `"!hexes"` turns Hexes off for that language; `"hexes"` turns it on where a language limits its servers. |
 | `hover_popover_delay` | milliseconds | How long you hover before the popup appears. |
