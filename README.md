@@ -32,38 +32,33 @@ Skip generated files:
 
 ## Options
 
-Every option at its default. Paste only what you want to change: objects merge key by key, everything else (including lists) replaces the default. Invalid values fall back to the default with a warning.
+Every option at its default. Hexes options go under `lsp.hexes.settings`; set only what you want to change. Objects merge key by key, everything else (including lists) replaces the default. Invalid values fall back to the default with a warning.
 
-```jsonc
+```json
 {
-  "lsp_document_colors": "inlay",  // "inlay" | "background" | "border" | "none"
-
+  "lsp_document_colors": "inlay",
   "lsp": {
     "hexes": {
       "settings": {
-        "swatchPosition": "front",     // "front" | "back" | "hash"
-        "appearance": "auto",          // "auto" | "light" | "dark"
-        "include": [],                 // glob patterns; if set, only these files
-        "exclude": [],                 // glob patterns; these files are skipped
-        "hexLengths": [3, 4, 6, 8],    // any of 3, 4, 6, 8
-        "formats": ["hex", "rgb", "hsl"], // hover lines and Copy actions, in order
-        "clipboardCommand": [],        // e.g. ["xclip", "-selection", "clipboard"]; [] = auto
-
+        "swatchPosition": "front",
+        "appearance": "auto",
+        "include": [],
+        "exclude": [],
+        "hexLengths": [3, 4, 6, 8],
+        "formats": ["hex", "rgb", "hsl"],
         "hover": {
-          "swatch": true,              // show the color bar
-          "swatchWidth": 240,          // 8 to 2000 px
-          "swatchHeight": 40,          // 4 to 400 px
-          "copyHint": true             // show "⌘. to copy"
+          "swatch": true,
+          "swatchWidth": 240,
+          "swatchHeight": 40,
+          "copyHint": true
         },
-
         "hashMode": {
-          "adjustForTheme": true,      // nudge colors that would be invisible
-          "minContrast": 2,            // 1 to 21
-          "minAlpha": 0.6,             // 0 to 1
-          "darkBackground": "#18181b", // your dark theme's background
-          "lightBackground": "#fafafa" // your light theme's background
+          "adjustForTheme": true,
+          "minContrast": 2,
+          "minAlpha": 0.6,
+          "darkBackground": "#18181b",
+          "lightBackground": "#fafafa"
         },
-
         "builtinServers": {
           "css": {
             "enabled": true,
@@ -72,8 +67,8 @@ Every option at its default. Paste only what you want to change: objects merge k
           "tailwind": {
             "enabled": true,
             "languages": [
-              "Astro", "CSS", "ERB", "HEEx", "HTML", "HTML+ERB",
-              "JavaScript", "PHP", "Svelte", "TSX", "TypeScript", "Vue.js"
+              "Astro", "CSS", "ERB", "HEEx", "HTML", "HTML+ERB", "JavaScript",
+              "PHP", "Svelte", "TSX", "TypeScript", "Vue.js"
             ],
             "configFiles": [
               "tailwind.config.js", "tailwind.config.cjs", "tailwind.config.mjs",
@@ -81,12 +76,41 @@ Every option at its default. Paste only what you want to change: objects merge k
             ],
             "packages": ["tailwindcss", "@tailwindcss/*"]
           }
-        }
+        },
+        "clipboardCommand": []
       }
     }
   }
 }
 ```
+
+| Option | Values | Default | Description |
+|---|---|---|---|
+| `lsp_document_colors` | `"inlay"`, `"background"`, `"border"`, `"none"` | `"inlay"` | Zed's setting for how colors are drawn: a square, a fill, an outline, or nothing. Applies to every language server. See [below](#lsp_document_colors). |
+| `swatchPosition` | `"front"`, `"back"`, `"hash"` | `"front"` | Which part of the color is marked: the whole color, the end of it, or only the `#`. |
+| `appearance` | `"auto"`, `"light"`, `"dark"` | `"auto"` | Theme brightness used by `hashMode`. `"auto"` follows the OS. |
+| `include` | [glob patterns](#patterns) | `[]` | If set, only matching files get colors. |
+| `exclude` | glob patterns | `[]` | Matching files are skipped. |
+| `hexLengths` | any of `3`, `4`, `6`, `8` | `[3, 4, 6, 8]` | Hex lengths that count as colors. `[6, 8]` ignores `#fff` and issue numbers like `#123`. |
+| `formats` | any of `"hex"`, `"rgb"`, `"hsl"` | `["hex", "rgb", "hsl"]` | Formats in the hover and Copy actions, in order. `[]` removes them. |
+| `clipboardCommand` | command and arguments | `[]` | Command Copy pipes text into. `[]` uses `pbcopy`, `clip`, `wl-copy`, `xclip` or `xsel`. |
+| `hover.swatch` | `true`, `false` | `true` | Show the color bar in the hover. |
+| `hover.swatchWidth` | 8 to 2000 | `240` | Bar width in px. |
+| `hover.swatchHeight` | 4 to 400 | `40` | Bar height in px. |
+| `hover.copyHint` | `true`, `false` | `true` | Show the "⌘. to copy" line. |
+| `hashMode.adjustForTheme` | `true`, `false` | `true` | In `"hash"` position, nudge colors that would be invisible on the background. |
+| `hashMode.minContrast` | 1 to 21 | `2` | Contrast ratio a nudged color must reach. |
+| `hashMode.minAlpha` | 0 to 1 | `0.6` | Lowest opacity for translucent colors. `0` keeps the real alpha. |
+| `hashMode.darkBackground` | hex color | `"#18181b"` | Background assumed on dark themes. |
+| `hashMode.lightBackground` | hex color | `"#fafafa"` | Background assumed on light themes. |
+| `builtinServers.css.enabled` | `true`, `false` | `true` | Leave squares to Zed's CSS server in its languages. |
+| `builtinServers.css.languages` | Zed language names | `["CSS"]` | Where the CSS server draws colors. |
+| `builtinServers.tailwind.enabled` | `true`, `false` | `true` | Leave squares in Tailwind classes to Zed's Tailwind server. |
+| `builtinServers.tailwind.languages` | Zed language names | see config | Where the Tailwind server runs. |
+| `builtinServers.tailwind.configFiles` | file names | `tailwind.config.*` | A folder with one of these is a Tailwind project. |
+| `builtinServers.tailwind.packages` | package names, `*` suffix allowed | `["tailwindcss", "@tailwindcss/*"]` | A `package.json` depending on one of these marks a Tailwind project. |
+
+Language names are Zed's, as shown in the status bar.
 
 ### `lsp_document_colors`
 
