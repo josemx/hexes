@@ -497,7 +497,7 @@ const requests = {
         codeActionProvider: { codeActionKinds: [COPY_KIND] },
         executeCommandProvider: { commands: [COPY_COMMAND] },
       },
-      serverInfo: { name: "hexes", version: "0.4.0" },
+      serverInfo: { name: "hexes", version: "0.5.0" },
     };
   },
   shutdown: () => {
