@@ -17,6 +17,7 @@ A [Zed](https://zed.dev) extension that marks hex color strings in your code, sh
 - [The hover popup](#the-hover-popup)
 - [Light and dark themes (hash mode)](#light-and-dark-themes-hash-mode)
 - [Choosing file types](#choosing-file-types)
+- [Zed's built-in color servers](#zeds-built-in-color-servers)
 - [Limitations](#limitations)
 - [Troubleshooting](#troubleshooting)
 - [How it works](#how-it-works)
@@ -31,7 +32,7 @@ A [Zed](https://zed.dev) extension that marks hex color strings in your code, sh
 | `#rrggbb` | `#ff0000` | |
 | `#rrggbbaa` | `#ff000080` | Alpha last, as in CSS |
 
-Not treated as colors: HTML entities (`&#123;`), text glued to a word (`foo#abc`), `##fff`, 5- or 7-digit values, and tmux format codes like `#I` or `#{pane_id}`.
+Not treated as colors: HTML entities (`&#123;`), text glued to a word (`foo#abc`, `2px_#fff`), `##fff`, 5- or 7-digit values, and tmux format codes like `#I` or `#{pane_id}`.
 
 `rgb()`, `hsl()` and named colors (`red`) aren't detected; Hexes only finds hex colors. Issue references such as `#123` in a commit message do count as colors.
 
@@ -96,7 +97,8 @@ These go under `lsp.hexes.settings`:
         "swatchPosition": "back",
         "appearance": "auto",
         "include": [],
-        "exclude": []
+        "exclude": [],
+        "deferTo": ["css", "tailwind"]
       }
     }
   }
@@ -109,6 +111,7 @@ These go under `lsp.hexes.settings`:
 | `appearance` | `"auto"`, `"light"`, `"dark"` | `"auto"` | The theme brightness used for hash mode's visibility adjustment. `"auto"` follows the OS light/dark setting. See [Light and dark themes](#light-and-dark-themes-hash-mode). |
 | `include` | list of patterns | none | When set, **only** files matching a pattern get colors, hover and copy. Leave it out to cover every file. |
 | `exclude` | list of patterns | `[]` | Files matching any pattern get nothing. Applied after `include`. |
+| `deferTo` | list of `"css"`, `"tailwind"` | `["css", "tailwind"]` | Leaves squares to Zed's built-in servers where they already draw one: `"css"` skips squares in CSS files, `"tailwind"` skips hex values inside Tailwind classes like `bg-[#ff0000]` in Tailwind projects. Hover and Copy still work. `[]` draws everywhere. See [Zed's built-in color servers](#zeds-built-in-color-servers). |
 
 ### Zed settings that affect Hexes
 
@@ -225,6 +228,45 @@ The file's syntax highlighting follows that language, so pick one that fits.
 
 **A language that isn't listed:** add its exact name, as shown in Zed's status bar, to `languages` in `extension.toml`, then click **Rebuild** in the Extensions panel.
 
+## Zed's built-in color servers
+
+Zed doesn't detect colors itself. It draws the colors that language servers report, which is what `lsp_document_colors` controls. Two servers that come with Zed already report colors, so Hexes leaves their squares to them by default and avoids drawing a second square next to theirs.
+
+| Server (comes with Zed) | Runs for | Colors it reports | What Hexes skips |
+|---|---|---|---|
+| CSS (`vscode-css-language-server`) | the CSS language only | every color value: hex, `rgb()`, `hsl()`, named colors | **all** squares in CSS files |
+| Tailwind CSS (`tailwindcss-language-server`) | Astro, CSS, ERB, HTML+ERB, HEEx, HTML, JavaScript, TypeScript, TSX, PHP, Svelte, Vue.js, in Tailwind projects | Tailwind class names, including arbitrary values like `bg-[#ff0000]` | squares for hex values **inside a Tailwind class**, such as `bg-[#ff0000]`, `hover:text-[#fff]/50` or `[color:#00f]` |
+
+**Hover and Copy always stay on.** Only the squares are skipped. The built-in servers don't offer the hover bar or the Copy actions.
+
+**Why this is built in rather than a setting you add:** Zed extensions can't set defaults for you. There's no API for an extension to write to `settings.json` or to change another server's settings when it's installed. Zed's own source says as much next to the Tailwind registration: *"This can be driven by the `language_servers` setting once we have a way for extensions to provide their own default value for that setting."* So the server decides by itself, and `deferTo` lets you turn it off.
+
+**How Hexes decides:**
+- **CSS files:** Hexes skips squares when the file's language is CSS. `extension.toml` fixes the language ids Zed sends for these languages (`language_ids`), so the server can identify them reliably.
+- **Tailwind classes:** a hex counts as inside a Tailwind class when it sits between an unclosed `[` and its `]` within one class-like word. `bg-[#ff0000]` counts; `"#ff0000"` or `colors["#ff0000"]` don't.
+- **Tailwind projects:** the file's folder, or any folder above it, has a `tailwind.config.{js,cjs,mjs,ts,cts,mts}` or a `package.json` that depends on `tailwindcss` or `@tailwindcss/*`. Checking parents too means monorepos work. Results are cached until settings change.
+
+**Not covered** (Hexes still draws its squares):
+- **SCSS, Less, PostCSS, Sass:** these come from extensions, not Zed itself. Whether their servers report colors depends on the extension.
+- **`<style>` blocks and `style="…"` in HTML, Vue, Svelte and Astro:** the servers for those languages come from extensions and may report colors there too, giving two squares. If you see that, turn Hexes off for the language as described in [Troubleshooting](#troubleshooting).
+- **JSON with color schemas:** Zed's JSON server colors values only where a JSON schema marks them as colors. That's rare, so Hexes doesn't skip JSON.
+
+**When to change `deferTo`:**
+
+You turned off Tailwind's color decorators, so Hexes should draw squares for hex values in Tailwind classes:
+
+```jsonc
+"lsp": { "hexes": { "settings": { "deferTo": ["css"] } } }
+```
+
+You turned off the CSS server, or want Hexes' squares everywhere:
+
+```jsonc
+"lsp": { "hexes": { "settings": { "deferTo": [] } } }
+```
+
+With the CSS server drawing colors in CSS files, `swatchPosition` doesn't apply there. The CSS server marks the whole value in whatever style `lsp_document_colors` sets.
+
 ## Limitations
 
 These come from how Zed draws things. An extension can't change them.
@@ -248,7 +290,12 @@ These come from how Zed draws things. An extension can't change them.
 
 **Squares disappeared after setting `"back"` with `background`/`border`:** that combination reports an empty range. Use `"front"` or `"hash"` with those modes.
 
-**Two squares per color:** another extension, such as Color Highlight, also reports colors. Uninstall it, or turn one off per language with `"language_servers": ["!hexes", "..."]`.
+**Two squares per color:** another server also reports colors.
+- In CSS files or Tailwind classes, Hexes already leaves the squares to Zed's built-in servers. If you see two, check that `deferTo` isn't set to `[]`.
+- In SCSS and Less files, the SCSS or Less extension's server may report colors too. Turn Hexes' squares off there with `"languages": { "SCSS": { "language_servers": ["!hexes", "..."] } }`. This also turns off its hover and Copy in those files.
+- Elsewhere, another extension such as Color Highlight is reporting colors. Uninstall it, or turn one off per language as above.
+
+**No square on a hex in a CSS file or Tailwind class:** Hexes leaves those to Zed's built-in servers. If you've turned the CSS or Tailwind server off, or Tailwind doesn't recognize your project, set `"deferTo": []`. See [Zed's built-in color servers](#zeds-built-in-color-servers).
 
 **"Failed to install dev extension: compiling Rust extension":** the log says `running rustc: No such file or directory`. Rust isn't installed with rustup, or Zed was started before Rust was installed. Quit and reopen Zed.
 
